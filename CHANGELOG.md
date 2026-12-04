@@ -6,6 +6,21 @@ Format dokumen ini mengacu pada [Keep a Changelog](https://keepachangelog.com/en
 
 ---
 
+## [0.2.2] - 2026-12-03
+
+### Keamanan (Security)
+- **Penyimpanan Kunci SQLCipher di OS Keychain / Credential Manager:** `db.rs` kini menyimpan kunci enkripsi `partisipasi.db` di Keychain macOS / Windows Credential Manager menggunakan `keyring` (dengan migrasi otomatis dari `.cipher_seed` lama dan pembersihan cadangan `corrupt_backup_*.db` berlebih).
+- **Pengetatan PIN Kasir Offline:** Menghapus pembuatan otomatis PIN bawaan `123456` di Slint, meningkatkan hashing PIN ke **PBKDF2-HMAC-SHA256** (100.000 iterasi), serta menambahkan *lockout* 5 menit setelah 5 kali percobaan salah.
+- **Hardening Deep-Link & Sesi:** Menghapus penerimaan `?token=` tanpa verifikasi & default `role=admin` pada Slint `process_deep_link_url`, serta menghapus bypass `offline_` dan `api_url` kosong di `commands.rs::save_session`.
+- **Otorisasi IPC & Pengaturan:** Menambahkan `require_active_session` pada command mutasi Tauri (`save_payment`, `save_savings_transaction`, `set_sync_config`, `set_offline_pin`), menyaring `get_school_settings` hanya untuk key branding/publik, mengaktifkan CSP ketat di `tauri.conf.json`, serta memvalidasi skema URL pada `openUrl` dan `set_sync_config`.
+- **Allowlist Sinkronisasi & Bearer Token:** `sync.rs` kini membatasi `table_name` pull/push dengan *allowlist* eksplisit, mengirim `Authorization: Bearer <token>` bersama `X-API-Key`, dan `fetch_image_as_base64` hanya mengirim `X-API-Key` ke origin yang sama.
+- **Keamanan Cetak Kuitansi & LaunchAgent:** `send_receipt_to_printer` kini menulis HTML ke direktori privat aplikasi (`0700`) dengan nama acak, mengoper path PowerShell Windows lewat variabel lingkungan `$env:PSK_RECEIPT_PATH`, melakukan `html_escape` pada `generate_receipt_html`, serta XML-escape pada plist LaunchAgent.
+
+### Diperbarui (Updated)
+- **Pembaruan Dependensi Vendor:** Menjalankan `npm audit fix` (0 kerentanan npm) dan `cargo update` untuk memperbarui paket Rust kompatibel (termasuk `tauri`, `slint`, `openssl-sys`, `reqwest`, `tokio`), serta mengganti `npm install` → `npm ci` di `.github/workflows/release.yml`.
+
+---
+
 ## [0.2.1] - 2026-11-05
 
 ### Dibuat (Added)

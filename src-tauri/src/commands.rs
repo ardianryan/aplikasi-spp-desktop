@@ -376,6 +376,63 @@ pub fn get_student_details(student_id: String, state: State<'_, DbState>) -> Res
     })
 }
 
+const PUBLIC_SETTINGS_ALLOWLIST: &[&str] = &[
+    "school_name",
+    "school_address",
+    "school_phone",
+    "school_email",
+    "school_website",
+    "logo_left",
+    "logo_right",
+    "stamp_image",
+    "show_nominal_receipt",
+    "savings_enabled",
+    "term_pembayaran",
+    "term_tagihan",
+    "term_tabungan",
+    "app_name",
+];
+
+fn is_valid_sync_api_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if trimmed.starts_with("https://") {
+        return true;
+    }
+    if trimmed.starts_with("http://localhost")
+        || trimmed.starts_with("http://127.0.0.1")
+        || trimmed.starts_with("http://[::1]")
+    {
+        return true;
+    }
+    false
+}
+
+fn require_active_session(conn: &Connection, allowed_roles: &[&str]) -> Result<(String, String), String> {
+    let row: Option<(String, String)> = conn.query_row(
+        "SELECT u.id, u.role
+         FROM user_tokens ut
+         JOIN users u ON ut.user_id = u.id
+         WHERE u.is_active = 1
+         ORDER BY ut.created_at DESC
+         LIMIT 1;",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    ).ok();
+
+    let (uid, role) = row.ok_or_else(|| "Sesi tidak aktif. Silakan masuk terlebih dahulu.".to_string())?;
+    if !allowed_roles.is_empty() {
+        let role_lc = role.to_lowercase();
+        let permitted = allowed_roles.iter().any(|r| r.eq_ignore_ascii_case(&role_lc));
+        if !permitted {
+            return Err(format!("Akses ditolak untuk peran '{}'.", role));
+        }
+    }
+    Ok((uid, role))
+}
+
 // 3. Proses Input Transaksi Pembayaran (POS) Offline-First
 #[tauri::command]
 pub fn save_payment(
@@ -389,7 +446,14 @@ pub fn save_payment(
     _loket_id: String,
     state: State<'_, DbState>,
 ) -> Result<String, String> {
+    if !total_amount.is_finite() || total_amount <= 0.0 {
+        return Err("Total pembayaran harus bernilai positif.".to_string());
+    }
+    if items.is_empty() || items.iter().any(|i| !i.amount.is_finite() || i.amount <= 0.0) {
+        return Err("Detail item pembayaran tidak valid.".to_string());
+    }
     let mut conn = state.conn.lock().unwrap();
+    let (session_user_id, _) = require_active_session(&conn, &["admin", "bendahara", "kasir", "Petugas Kasir"])?;
     let tx = conn.transaction().map_err(|e| format!("Gagal memulai transaksi DB: {}", e))?;
     
     let date_str = Local::now().format("%Y%m%d").to_string();
@@ -406,11 +470,12 @@ pub fn save_payment(
     
     tx.execute(
         "INSERT INTO payments (id, transaction_code, student_id, user_id, total_amount, payment_method_id, payment_method_name, notes, academic_year_id, created_at, sync_status) 
-         VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 'pending_push');",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_push');",
         params![
             payment_id,
             trx_code,
             student_id,
+            session_user_id,
             total_amount,
             payment_method_id,
             payment_method_name,
@@ -481,7 +546,11 @@ pub fn save_savings_transaction(
     notes: Option<String>,
     state: State<'_, DbState>,
 ) -> Result<f64, String> {
+    if !amount.is_finite() || amount <= 0.0 {
+        return Err("Nominal tabungan harus bernilai positif.".to_string());
+    }
     let mut conn = state.conn.lock().unwrap();
+    require_active_session(&conn, &["admin", "bendahara"])?;
     let tx = conn.transaction().map_err(|e| format!("Gagal memulai transaksi DB: {}", e))?;
     
     let now_str = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
@@ -598,7 +667,9 @@ pub fn get_school_settings(state: State<'_, DbState>) -> Result<std::collections
     let mut map = std::collections::HashMap::new();
     for r in rows {
         if let Ok((k, v)) = r {
-            map.insert(k, v);
+            if PUBLIC_SETTINGS_ALLOWLIST.contains(&k.as_str()) {
+                map.insert(k, v);
+            }
         }
     }
     Ok(map)
@@ -606,7 +677,15 @@ pub fn get_school_settings(state: State<'_, DbState>) -> Result<std::collections
 
 #[tauri::command]
 pub fn set_sync_config(api_url: String, api_key: String, state: State<'_, DbState>) -> Result<(), String> {
+    if !is_valid_sync_api_url(&api_url) {
+        return Err("Alamat peladen harus menggunakan HTTPS (kecuali localhost untuk pengembangan).".to_string());
+    }
     let conn = state.conn.lock().unwrap();
+    // Izinkan konfigurasi awal saat fresh install (belum ada user/api_url), selain itu wajib sesi admin/kasir aktif
+    let has_users: i64 = conn.query_row("SELECT COUNT(*) FROM users;", [], |r| r.get(0)).unwrap_or(0);
+    if has_users > 0 {
+        require_active_session(&conn, &["admin", "bendahara", "kasir", "Petugas Kasir"])?;
+    }
     set_sync_settings(&conn, &api_url, &api_key)?;
     Ok(())
 }
@@ -625,9 +704,20 @@ pub fn is_fresh_install(state: State<'_, DbState>) -> Result<bool, String> {
 
 pub async fn perform_sync_internal(db_state: &DbState, force_full: bool) -> Result<String, String> {
     // 1. Ambil pengaturan sync & last_synced_at (lock sesingkat mungkin)
-    let (api_url, api_key, last_synced_at) = {
+    let (api_url, api_key, api_token, last_synced_at) = {
         let conn = db_state.conn.lock().unwrap();
         let (url, key) = get_sync_settings(&conn);
+        let token: String = conn.query_row(
+            "SELECT token FROM user_tokens ORDER BY created_at DESC LIMIT 1;",
+            [],
+            |row| row.get(0),
+        ).unwrap_or_else(|_| {
+            conn.query_row(
+                "SELECT value FROM settings WHERE key = 'api_token';",
+                [],
+                |row| row.get(0),
+            ).unwrap_or_default()
+        });
         let last_synced: String = if force_full {
             "".to_string()
         } else {
@@ -637,15 +727,15 @@ pub async fn perform_sync_internal(db_state: &DbState, force_full: bool) -> Resu
                 |row| row.get(0),
             ).unwrap_or_else(|_| "".to_string())
         };
-        (url, key, last_synced)
+        (url, key, token, last_synced)
     };
     
-    if api_key.is_empty() {
-        return Err("API Key kosong. Mohon konfigurasi koneksi API online terlebih dahulu di pengaturan.".to_string());
+    if api_key.is_empty() && api_token.is_empty() {
+        return Err("Kredensial sinkronisasi kosong. Silakan masuk atau konfigurasi koneksi API terlebih dahulu.".to_string());
     }
     
     // 2. Tahap PULL: Unduh payload dari server (Tanpa menahan lock database)
-    let pull_payload = fetch_pull_payload(&api_url, &api_key, &last_synced_at).await?;
+    let pull_payload = fetch_pull_payload(&api_url, &api_key, &api_token, &last_synced_at).await?;
     
     // 3. Simpan data PULL ke SQLite (Lock database secara sinkron menggunakan transaksi)
     let sync_time = {
@@ -675,7 +765,7 @@ pub async fn perform_sync_internal(db_state: &DbState, force_full: bool) -> Resu
     let mut push_result = "Tidak ada data transaksi lokal baru untuk di-push.".to_string();
     if total_pending > 0 {
         // 5. Unggah data PUSH ke server online (Tanpa menahan lock database)
-        let synced_ids = upload_push_payload(&api_url, &api_key, &pending_payload, total_pending).await?;
+        let synced_ids = upload_push_payload(&api_url, &api_key, &api_token, &pending_payload, total_pending).await?;
         let total_synced: usize = synced_ids.values().map(|v| v.len()).sum();
         
         // 6. Tandai record yang terkonfirmasi sukses sebagai synced di SQLite (Lock database)
@@ -754,32 +844,31 @@ pub async fn save_session(
         get_sync_settings(&conn)
     };
 
-    // 2. Jika api_url tersedia, lakukan validasi resmi ke peladen
-    let (final_user_id, final_nama, final_role, returned_api_key) = if !api_url.is_empty() {
+    // 2. Wajibkan api_url terkonfigurasi dan lakukan validasi resmi ke peladen (tanpa bypass offline_ / api_url kosong)
+    if api_url.trim().is_empty() {
+        return Err("Alamat peladen web sekolah belum dikonfigurasi. Silakan atur URL peladen terlebih dahulu.".to_string());
+    }
+
+    let (final_user_id, final_nama, final_role, returned_api_key) =
         match verify_token_with_server(&api_url, &api_key, &token).await {
             Ok(verified) => (Some(verified.user.id), verified.user.nama, verified.user.role, verified.api_key),
             Err(e) => {
-                println!("Verifikasi token server gagal/offline: {}", e);
-                // Jika offline atau token lokal khusus, periksa apakah token sudah ada di SQLite
+                println!("Verifikasi token server gagal: {}", e);
+                // Hanya izinkan sesi offline jika token sudah pernah diverifikasi dan tersimpan di SQLite lokal
                 let conn = state.conn.lock().unwrap();
                 let local_user: Option<(String, String, String)> = conn.query_row(
-                    "SELECT u.id, u.nama, u.role FROM user_tokens ut JOIN users u ON ut.user_id = u.id WHERE ut.token = ? LIMIT 1;",
+                    "SELECT u.id, u.nama, u.role FROM user_tokens ut JOIN users u ON ut.user_id = u.id WHERE ut.token = ? AND u.is_active = 1 LIMIT 1;",
                     [&token],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))
                 ).ok();
 
                 if let Some((uid, u_nama, u_role)) = local_user {
                     (Some(uid), u_nama, u_role, String::new())
-                } else if token.starts_with("offline_") {
-                    (None, nama, role, String::new())
                 } else {
                     return Err(format!("Autentikasi ditolak oleh peladen: {}", e));
                 }
             }
-        }
-    } else {
-        (None, nama, role, String::new())
-    };
+        };
 
     let conn = state.conn.lock().unwrap();
     let now_str = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
@@ -911,14 +1000,6 @@ pub fn get_pending_deep_link(state: State<'_, PendingDeepLink>) -> Option<String
     state.0.lock().unwrap().take()
 }
 
-fn hash_pin_sha256(pin: &str) -> String {
-    let mut hasher = Sha256::new();
-    // Salt domain separation untuk mencegah serangan precomputed rainbow table (v1)
-    hasher.update(b"psk_offline_pin_salt_v1:");
-    hasher.update(pin.as_bytes());
-    format!("{:x}", hasher.finalize())
-}
-
 fn hash_pin_with_salt(pin: &str, salt: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"psk_offline_pin_v2:");
@@ -926,6 +1007,14 @@ fn hash_pin_with_salt(pin: &str, salt: &str) -> String {
     hasher.update(b":");
     hasher.update(pin.as_bytes());
     format!("{:x}", hasher.finalize())
+}
+
+fn hash_pin_pbkdf2(pin: &str, salt: &str) -> String {
+    use pbkdf2::pbkdf2_hmac;
+    let mut out = [0u8; 32];
+    pbkdf2_hmac::<Sha256>(pin.as_bytes(), salt.as_bytes(), 100_000, &mut out);
+    let hex_str: String = out.iter().map(|b| format!("{:02x}", b)).collect();
+    format!("pbkdf2_v3${}", hex_str)
 }
 
 pub fn set_offline_pin_conn(conn: &Connection, pin: &str) -> Result<(), String> {
@@ -949,12 +1038,13 @@ pub fn set_offline_pin_conn(conn: &Connection, pin: &str) -> Result<(), String> 
         new_salt
     });
 
-    let hashed = hash_pin_with_salt(trimmed, &salt);
+    let hashed = hash_pin_pbkdf2(trimmed, &salt);
     conn.execute(
         "INSERT INTO settings (id, key, value) VALUES (lower(hex(randomblob(16))), 'cashier_offline_pin', ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
         [&hashed],
     ).map_err(|e| format!("Gagal menyimpan PIN offline: {}", e))?;
+    let _ = conn.execute("DELETE FROM settings WHERE key IN ('offline_pin_failed_attempts', 'offline_pin_locked_until');", []);
     Ok(())
 }
 
@@ -969,15 +1059,25 @@ pub fn has_offline_pin_conn(conn: &Connection) -> Result<bool, String> {
 
 pub fn verify_offline_pin_conn(conn: &Connection, pin: &str) -> Result<Option<UserSession>, String> {
     let trimmed = pin.trim();
+    let now_ts = chrono::Utc::now().timestamp();
+
+    // Cek lockout akibat percobaan gagal berulang (maks 5x salah -> kunci 5 menit)
+    let locked_until: i64 = conn.query_row(
+        "SELECT value FROM settings WHERE key = 'offline_pin_locked_until';",
+        [],
+        |row| row.get::<_, String>(0),
+    ).ok().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+
+    if locked_until > now_ts {
+        let sisa = locked_until - now_ts;
+        return Err(format!("Terlalu banyak percobaan PIN salah. Silakan coba lagi dalam {} detik.", sisa));
+    }
 
     let salt: String = conn.query_row(
         "SELECT value FROM settings WHERE key = 'cashier_offline_pin_salt';",
         [],
         |row| row.get(0)
     ).unwrap_or_default();
-
-    let hashed_v2 = hash_pin_with_salt(trimmed, &salt);
-    let hashed_v1 = hash_pin_sha256(trimmed);
 
     let stored_hash: Option<String> = conn.query_row(
         "SELECT value FROM settings WHERE key = 'cashier_offline_pin';",
@@ -986,15 +1086,35 @@ pub fn verify_offline_pin_conn(conn: &Connection, pin: &str) -> Result<Option<Us
     ).ok();
 
     if let Some(expected) = stored_hash {
-        if expected == hashed_v2 || expected == hashed_v1 {
-            // Berhasil cocok, ambil session user aktif terakhir atau default kasir
+        let matched = if expected.starts_with("pbkdf2_v3$") {
+            expected == hash_pin_pbkdf2(trimmed, &salt)
+        } else {
+            expected == hash_pin_with_salt(trimmed, &salt)
+        };
+
+        if matched {
+            // Reset penghitung gagal dan upgrade otomatis hash v2 lama ke PBKDF2-v3
+            let _ = conn.execute("DELETE FROM settings WHERE key IN ('offline_pin_failed_attempts', 'offline_pin_locked_until');", []);
+            if !expected.starts_with("pbkdf2_v3$") {
+                let upgraded = hash_pin_pbkdf2(trimmed, &salt);
+                let _ = conn.execute(
+                    "INSERT INTO settings (id, key, value) VALUES (lower(hex(randomblob(16))), 'cashier_offline_pin', ?)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
+                    [&upgraded],
+                );
+            }
+
+            // Ambil session user aktif terakhir (wajib sudah pernah login online sebelumnya)
             let user: Option<(String, String, String)> = conn.query_row(
                 "SELECT id, nama, role FROM users WHERE is_active = 1 ORDER BY created_at DESC LIMIT 1;",
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             ).ok();
 
-            let (user_id, nama, role) = user.unwrap_or_else(|| (Uuid::new_v4().to_string(), "Kasir Loket 1".to_string(), "Petugas Kasir".to_string()));
+            let (user_id, nama, role) = match user {
+                Some(u) => u,
+                None => return Err("Perangkat belum pernah dipasangkan dengan akun kasir. Silakan masuk secara daring terlebih dahulu.".to_string()),
+            };
             let token = format!("offline_pin_{}", &Uuid::new_v4().to_string().replace("-", "")[..16]);
             
             let now_str = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
@@ -1013,12 +1133,35 @@ pub fn verify_offline_pin_conn(conn: &Connection, pin: &str) -> Result<Option<Us
         }
     }
 
+    // Catat kegagalan dan terapkan lockout jika mencapai 5 percobaan
+    let failed: i64 = conn.query_row(
+        "SELECT value FROM settings WHERE key = 'offline_pin_failed_attempts';",
+        [],
+        |row| row.get::<_, String>(0),
+    ).ok().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0) + 1;
+
+    let _ = conn.execute(
+        "INSERT INTO settings (id, key, value) VALUES (lower(hex(randomblob(16))), 'offline_pin_failed_attempts', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
+        [&failed.to_string()],
+    );
+    if failed >= 5 {
+        let lock_ts = now_ts + 300;
+        let _ = conn.execute(
+            "INSERT INTO settings (id, key, value) VALUES (lower(hex(randomblob(16))), 'offline_pin_locked_until', ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
+            [&lock_ts.to_string()],
+        );
+        let _ = conn.execute("DELETE FROM settings WHERE key = 'offline_pin_failed_attempts';", []);
+    }
+
     Ok(None)
 }
 
 #[tauri::command]
 pub fn set_offline_pin(pin: String, state: State<'_, DbState>) -> Result<(), String> {
     let conn = state.conn.lock().unwrap();
+    require_active_session(&conn, &["admin", "bendahara", "kasir", "Petugas Kasir"])?;
     set_offline_pin_conn(&conn, &pin)
 }
 
@@ -1509,8 +1652,20 @@ async fn fetch_image_as_base64(
         format!("{}{}{}", base_url, sep, url_value)
     };
 
-    let res = client.get(&full_url)
-        .header("X-API-Key", api_key)
+    // Hanya kirim X-API-Key bila URL aset berada pada origin yang sama dengan base_url
+    let same_origin = if let (Ok(target_u), Ok(base_u)) = (reqwest::Url::parse(&full_url), reqwest::Url::parse(base_url)) {
+        target_u.scheme() == base_u.scheme()
+            && target_u.host_str() == base_u.host_str()
+            && target_u.port_or_known_default() == base_u.port_or_known_default()
+    } else {
+        false
+    };
+
+    let mut req = client.get(&full_url);
+    if same_origin && !api_key.is_empty() {
+        req = req.header("X-API-Key", api_key);
+    }
+    let res = req
         .send()
         .await
         .ok()?;

@@ -142,10 +142,71 @@ pub fn set_sync_settings(conn: &Connection, api_url: &str, api_key: &str) -> Res
     Ok(())
 }
 
+const ALLOWED_PULL_TABLES: &[&str] = &[
+    "users",
+    "academic_years",
+    "classrooms",
+    "students",
+    "payment_types",
+    "payment_methods",
+    "payment_assignments",
+    "payments",
+    "payment_details",
+    "reliefs",
+    "journals",
+    "savings",
+    "savings_transactions",
+    "debts",
+    "settings",
+    "student_academic_histories",
+    "online_payment_orders",
+    "online_payment_items",
+];
+
+const ALLOWED_PUSH_TABLES: &[&str] = &[
+    "payments",
+    "payment_details",
+    "reliefs",
+    "journals",
+    "savings",
+    "savings_transactions",
+];
+
+const PROTECTED_LOCAL_SETTINGS_KEYS: &[&str] = &[
+    "api_url",
+    "api_key",
+    "api_token",
+    "last_synced_at",
+    "cashier_offline_pin",
+    "cashier_offline_pin_salt",
+    "offline_pin_failed_attempts",
+    "offline_pin_locked_until",
+];
+
+fn is_allowed_pull_table(table_name: &str) -> bool {
+    ALLOWED_PULL_TABLES.contains(&table_name)
+}
+
+fn is_allowed_push_table(table_name: &str) -> bool {
+    ALLOWED_PUSH_TABLES.contains(&table_name)
+}
+
 fn upsert_json_record(conn: &Connection, table_name: &str, record: &Value) -> Result<(), String> {
+    if !is_allowed_pull_table(table_name) {
+        return Err(format!("Tabel sinkronisasi tidak diizinkan: {}", table_name));
+    }
+
     let obj = record.as_object().ok_or("Record bukan object JSON")?;
     if obj.is_empty() {
         return Ok(());
+    }
+
+    if table_name == "settings" {
+        if let Some(key_val) = obj.get("key").and_then(|v| v.as_str()) {
+            if PROTECTED_LOCAL_SETTINGS_KEYS.contains(&key_val) {
+                return Ok(());
+            }
+        }
     }
 
     let mut has_sync_status = false;
@@ -188,13 +249,17 @@ fn upsert_json_record(conn: &Connection, table_name: &str, record: &Value) -> Re
         }
     }
 
+    if table_columns.is_empty() {
+        return Err(format!("Skema tabel lokal '{}' tidak ditemukan", table_name));
+    }
+
     let mut columns = Vec::new();
     let mut place_holders = Vec::new();
     let mut values: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
     for (k, v) in obj {
         // Lewati kolom payload dari server jika kolom tersebut belum ada di skema lokal SQLite
-        if !table_columns.is_empty() && !table_columns.contains(k) {
+        if !table_columns.contains(k) {
             continue;
         }
 
@@ -283,7 +348,7 @@ fn get_pending_records(conn: &Connection, table_name: &str) -> Result<Vec<Value>
 // -------------------------------------------------------------
 
 // Fungsi async murni untuk mengunduh payload dari server (Tanpa menahan koneksi SQLite)
-pub async fn fetch_pull_payload(api_url: &str, api_key: &str, last_synced: &str) -> Result<Value, String> {
+pub async fn fetch_pull_payload(api_url: &str, api_key: &str, api_token: &str, last_synced: &str) -> Result<Value, String> {
     let client = reqwest::Client::builder()
         .http1_only()
         .timeout(std::time::Duration::from_secs(45))
@@ -301,10 +366,11 @@ pub async fn fetch_pull_payload(api_url: &str, api_key: &str, last_synced: &str)
 
     let mut last_err = String::new();
     for attempt in 1..=2 {
-        match client.get(&url)
-            .header("X-API-Key", api_key)
-            .send()
-            .await 
+        let mut req = client.get(&url).header("X-API-Key", api_key);
+        if !api_token.trim().is_empty() {
+            req = req.header("Authorization", format!("Bearer {}", api_token.trim()));
+        }
+        match req.send().await 
         {
             Ok(res) => {
                 if !res.status().is_success() {
@@ -339,6 +405,10 @@ pub fn apply_pull_payload(conn: &Connection, payload: &Value) -> Result<String, 
 
     if let Some(tables_map) = data.as_object() {
         for (table_name, records) in tables_map {
+            if !is_allowed_pull_table(table_name) {
+                eprintln!("[WARN] Melewati tabel pull tidak dikenal: {}", table_name);
+                continue;
+            }
             if let Some(arr) = records.as_array() {
                 if !arr.is_empty() {
                     println!("Tabel {}: memproses {} baris", table_name, arr.len());
@@ -353,6 +423,10 @@ pub fn apply_pull_payload(conn: &Connection, payload: &Value) -> Result<String, 
     // Hapus record yang terhapus di server (tombstones)
     if let Some(deleted_map) = payload.get("deleted").and_then(|v| v.as_object()) {
         for (table_name, ids_val) in deleted_map {
+            if !is_allowed_pull_table(table_name) {
+                eprintln!("[WARN] Melewati tabel tombstone tidak dikenal: {}", table_name);
+                continue;
+            }
             if let Some(ids_arr) = ids_val.as_array() {
                 for id_val in ids_arr {
                     if let Some(id_str) = id_val.as_str() {
@@ -412,6 +486,7 @@ pub fn get_all_pending_records(conn: &Connection) -> Result<(HashMap<String, Vec
 pub async fn upload_push_payload(
     api_url: &str,
     api_key: &str,
+    api_token: &str,
     payload_map: &HashMap<String, Vec<Value>>,
     total_pending: usize,
 ) -> Result<HashMap<String, Vec<String>>, String> {
@@ -427,11 +502,11 @@ pub async fn upload_push_payload(
 
     let mut last_err = String::new();
     for attempt in 1..=2 {
-        match client.post(&url)
-            .header("X-API-Key", api_key)
-            .json(payload_map)
-            .send()
-            .await
+        let mut req = client.post(&url).header("X-API-Key", api_key);
+        if !api_token.trim().is_empty() {
+            req = req.header("Authorization", format!("Bearer {}", api_token.trim()));
+        }
+        match req.json(payload_map).send().await
         {
             Ok(res) => {
                 if !res.status().is_success() {
@@ -485,6 +560,10 @@ pub fn mark_pushed_records_synced(
     synced_ids_map: &HashMap<String, Vec<String>>,
 ) -> Result<(), String> {
     for (table, ids) in synced_ids_map {
+        if !is_allowed_push_table(table) {
+            eprintln!("[WARN] Melewati tabel push tidak diizinkan: {}", table);
+            continue;
+        }
         for id_val in ids {
             conn.execute(
                 &format!("UPDATE `{}` SET sync_status = 'synced' WHERE id = ?;", table),

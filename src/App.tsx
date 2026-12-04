@@ -664,10 +664,24 @@ function App() {
     }
   }
 
+  function isSafeHttpUrl(rawUrl: string): boolean {
+    try {
+      const parsed = new URL(rawUrl);
+      return parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch {
+      return false;
+    }
+  }
+
   async function openLogin() {
     try {
       const cleanUrl = apiUrl.replace(/\/+$/, "");
-      await openUrl(`${cleanUrl}/auth/desktop-login`);
+      const target = `${cleanUrl}/auth/desktop-login`;
+      if (!isSafeHttpUrl(target)) {
+        alert("Alamat peladen web sekolah tidak valid. Gunakan skema https:// atau http://.");
+        return;
+      }
+      await openUrl(target);
     } catch (err) {
       alert("Silakan buka browser Anda ke URL ini untuk login:\n" + apiUrl + "/auth/desktop-login");
     }
@@ -1672,7 +1686,11 @@ function App() {
               </div>
               <button 
                 className="btn-secondary" 
-                onClick={() => openUrl(apiUrl)} 
+                onClick={() => {
+                  if (isSafeHttpUrl(apiUrl)) {
+                    openUrl(apiUrl);
+                  }
+                }} 
                 style={{ 
                   padding: "6px 12px", 
                   fontSize: "12px", 

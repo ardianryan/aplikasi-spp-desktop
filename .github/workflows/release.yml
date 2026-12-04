@@ -78,7 +78,7 @@ jobs:
           echo "RUSTFLAGS=-l user32" >> $env:GITHUB_ENV
 
       - name: Install Dependencies
-        run: npm install
+        run: npm ci
 
       - name: Build Tauri Application & Release Artifacts
         uses: tauri-apps/tauri-action@v0

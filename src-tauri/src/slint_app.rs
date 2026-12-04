@@ -68,7 +68,7 @@ fn set_autostart_active(enabled: bool) -> Result<(), Box<dyn std::error::Error>>
 
     if enabled {
         let exe_path = std::env::current_exe()?;
-        let exe_str = exe_path.to_string_lossy();
+        let exe_str = html_escape(&exe_path.to_string_lossy());
         if let Some(parent) = plist_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -115,8 +115,8 @@ fn check_updates_background(app_weak: slint::Weak<AppWindow>) {
                 match client.get(endpoint).send().await {
                     Ok(resp) if resp.status().is_success() => {
                         if let Ok(val) = resp.json::<serde_json::Value>().await {
-                            let remote_ver = val.get("version").and_then(|v| v.as_str()).unwrap_or("0.2.0");
-                            let current_ver = "0.2.0";
+                            let current_ver = env!("CARGO_PKG_VERSION");
+                            let remote_ver = val.get("version").and_then(|v| v.as_str()).unwrap_or(current_ver);
                             let clean_remote = remote_ver.trim_start_matches('v');
                             let clean_current = current_ver.trim_start_matches('v');
                             let status_text = if clean_remote == clean_current {
@@ -241,10 +241,7 @@ pub fn run_slint_app() -> Result<(), Box<dyn std::error::Error>> {
             app.set_api_endpoint_url(api_url.into());
 
             let has_pin = crate::commands::has_offline_pin_conn(&conn).unwrap_or(false);
-            if !has_pin {
-                let _ = crate::commands::set_offline_pin_conn(&conn, "123456");
-            }
-            app.set_has_offline_pin(true);
+            app.set_has_offline_pin(has_pin);
         }
     }
 
@@ -2121,7 +2118,22 @@ fn generate_receipt_html(conn: &Connection, trx_code: &str, cashier_name: &str) 
         String::new()
     };
 
-    let term_pembayaran = get_term(conn, "pembayaran", "Pembayaran");
+    let safe_img_src = |raw: &str| -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.starts_with("data:image/png;base64,")
+            || trimmed.starts_with("data:image/jpeg;base64,")
+            || trimmed.starts_with("data:image/jpg;base64,")
+            || trimmed.starts_with("data:image/webp;base64,")
+            || trimmed.starts_with("data:image/gif;base64,")
+            || trimmed.starts_with("https://")
+        {
+            Some(html_escape(trimmed))
+        } else {
+            None
+        }
+    };
+
+    let term_pembayaran = html_escape(&get_term(conn, "pembayaran", "Pembayaran"));
     let term_siswa = get_term(conn, "siswa", "Siswa");
     let term_kwitansi = get_term(conn, "kwitansi", "Kwitansi");
 
@@ -2131,17 +2143,13 @@ fn generate_receipt_html(conn: &Connection, trx_code: &str, cashier_name: &str) 
         format!("Status {}", term_pembayaran)
     };
 
-    let logo_left_html = if let Some(ref l) = logo_left {
+    let logo_left_html = logo_left.as_deref().and_then(safe_img_src).map(|l| {
         format!("<img src=\"{}\" alt=\"Logo\" class=\"receipt-logo\">", l)
-    } else {
-        String::new()
-    };
+    }).unwrap_or_default();
 
-    let logo_right_html = if let Some(ref r) = logo_right {
+    let logo_right_html = logo_right.as_deref().and_then(safe_img_src).map(|r| {
         format!("<img src=\"{}\" alt=\"Logo\" class=\"receipt-logo\">", r)
-    } else {
-        String::new()
-    };
+    }).unwrap_or_default();
 
     let committee_html = if !committee_name.trim().is_empty() {
         format!("<h2>{}</h2>", html_escape(committee_name.trim()))
@@ -2160,11 +2168,9 @@ fn generate_receipt_html(conn: &Connection, trx_code: &str, cashier_name: &str) 
         String::new()
     };
 
-    let stamp_html = if let Some(ref s) = stamp_img {
+    let stamp_html = stamp_img.as_deref().and_then(safe_img_src).map(|s| {
         format!("<img src=\"{}\" alt=\"Stempel\" class=\"receipt-stamp-img\">", s)
-    } else {
-        String::new()
-    };
+    }).unwrap_or_default();
 
     let receipt_date = format_indo_date(&created_at);
     let cashier_display = if cashier_name.trim().is_empty() { "Petugas Kasir" } else { cashier_name.trim() };
@@ -2542,8 +2548,35 @@ fn send_receipt_to_printer(conn: &Connection, trx_code: &str, cashier_name: &str
     let html_content = generate_receipt_html(conn, trx_code, cashier_name)?;
 
     let safe_trx_code: String = trx_code.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
-    let tmp_path = std::env::temp_dir().join(format!("kwitansi_{}.html", safe_trx_code));
-    std::fs::write(&tmp_path, html_content)
+    let receipts_dir = dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("me.ppti.partisipasi-sekolah")
+        .join("receipts");
+    std::fs::create_dir_all(&receipts_dir)
+        .map_err(|e| format!("Gagal membuat direktori kuitansi privat: {}", e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&receipts_dir, std::fs::Permissions::from_mode(0o700));
+    }
+
+    // Bersihkan berkas kuitansi lama agar tidak menumpuk
+    if let Ok(entries) = std::fs::read_dir(&receipts_dir) {
+        for entry in entries.flatten() {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+
+    let unique_suffix = uuid::Uuid::new_v4().to_string().replace("-", "");
+    let tmp_path = receipts_dir.join(format!("kwitansi_{}_{}.html", safe_trx_code, &unique_suffix[..8]));
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp_path)
+        .and_then(|mut f| {
+            use std::io::Write;
+            f.write_all(html_content.as_bytes())
+        })
         .map_err(|e| format!("Gagal membuat berkas kuitansi cetak: {}", e))?;
 
     // Buka berkas HTML menggunakan jendela dialog mandiri atau penampil dokumen sistem
@@ -2569,7 +2602,8 @@ fn send_receipt_to_printer(conn: &Connection, trx_code: &str, cashier_name: &str
 
         if !launched {
             let ps_print = std::process::Command::new("powershell")
-                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &format!("Start-Process -FilePath '{}' -Verb Print", tmp_path.display())])
+                .env("PSK_RECEIPT_PATH", tmp_path.as_os_str())
+                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", "Start-Process -FilePath $env:PSK_RECEIPT_PATH -Verb Print"])
                 .spawn();
 
             if ps_print.is_err() {
@@ -3427,47 +3461,9 @@ fn process_deep_link_url(
         }
     }
 
-    if !token.is_empty() {
-        if let Ok(conn) = conn_arc.lock() {
-            let _ = conn.execute(
-                "INSERT INTO settings (id, key, value) VALUES (lower(hex(randomblob(16))), 'api_token', ?1)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
-                [&token],
-            );
-            let _ = conn.execute(
-                "INSERT INTO settings (id, key, value) VALUES (lower(hex(randomblob(16))), 'api_key', ?1)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
-                [&token],
-            );
-            let u_id = "online-user".to_string();
-            let _ = conn.execute(
-                "INSERT INTO user_tokens (id, user_id, token, expires_at, created_at)
-                 VALUES (lower(hex(randomblob(16))), ?1, ?2, datetime('now', '+30 days'), datetime('now'));",
-                [&u_id, &token],
-            );
-            if !nama.is_empty() {
-                let default_role = "admin".to_string();
-                let role_to_save = if role.is_empty() { &default_role } else { &role };
-                let _ = conn.execute(
-                    "INSERT INTO users (id, username, password_hash, nama, role, is_active, created_at)
-                     VALUES (?1, ?2, 'oauth', ?3, ?4, 1, datetime('now'))
-                     ON CONFLICT(id) DO UPDATE SET nama = excluded.nama, role = excluded.role;",
-                    [&u_id, &nama, &nama, role_to_save],
-                );
-            }
-        }
-        {
-            let mut st = state.lock().unwrap();
-            st.user_token = Some(token.clone());
-            if !nama.is_empty() { st.user_nama = nama.clone(); }
-            if !role.is_empty() { st.user_role = role.clone(); }
-            st.is_logged_in = true;
-        }
-        if !nama.is_empty() { app.set_user_name(nama.clone().into()); }
-        if !role.is_empty() { app.set_user_role(role.into()); }
-        app.set_is_logged_in(true);
-        show_toast(app, &format!("Otorisasi web berhasil! Selamat datang, {}.", nama), false);
-        refresh_sync_status_ui(app, conn_arc);
+    if !token.is_empty() && code.is_empty() {
+        show_toast(app, "Tautan otorisasi tanpa kode pairing ditolak. Silakan login ulang via kode 6-digit.", true);
+        return;
     } else if !code.is_empty() {
         let app_weak = app.as_weak();
         let conn_arc_cl = Arc::clone(conn_arc);

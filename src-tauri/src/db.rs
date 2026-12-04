@@ -11,15 +11,28 @@ pub struct DbState {
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
-/// Derive a stable SQLCipher passphrase from the stored API key.
-/// Falls back to a device-unique seed if API key is not yet set.
+/// Muat atau buat passphrase SQLCipher dari OS Keychain / Credential Manager,
+/// dengan migrasi otomatis dari `.cipher_seed` lama dan fallback aman jika OS keychain tidak tersedia.
 fn load_cipher_key(db_path: &std::path::Path) -> String {
-    // Try to read the api_key from the DB in plain mode first (bootstrap scenario).
-    // In normal operation we derive it from a local file in the app config dir.
     let key_file = db_path.parent()
         .map(|p| p.join(".cipher_seed"))
         .unwrap_or_else(|| std::path::PathBuf::from(".cipher_seed"));
 
+    // 1. Coba baca dari OS Keychain / Windows Credential Manager terlebih dahulu
+    if let Ok(entry) = keyring::Entry::new("me.ppti.partisipasi-sekolah", "sqlcipher_db_key") {
+        if let Ok(secret) = entry.get_password() {
+            let trimmed = secret.trim().to_string();
+            if !trimmed.is_empty() {
+                // Jika masih ada .cipher_seed sisa lama, hapus agar tidak tersisa plaintext di disk
+                if key_file.exists() {
+                    let _ = fs::remove_file(&key_file);
+                }
+                return trimmed;
+            }
+        }
+    }
+
+    // 2. Migrasi dari berkas .cipher_seed jika sudah ada sebelumnya
     if let Ok(key) = fs::read_to_string(&key_file) {
         #[cfg(unix)]
         {
@@ -27,18 +40,52 @@ fn load_cipher_key(db_path: &std::path::Path) -> String {
         }
         let trimmed = key.trim().to_string();
         if !trimmed.is_empty() {
+            if let Ok(entry) = keyring::Entry::new("me.ppti.partisipasi-sekolah", "sqlcipher_db_key") {
+                if entry.set_password(&trimmed).is_ok() {
+                    let _ = fs::remove_file(&key_file);
+                }
+            }
             return trimmed;
         }
     }
 
-    // First run: generate a random seed, persist it with restricted 0600 permissions
+    // 3. Inisialisasi pertama: buat seed acak dan simpan ke OS Keychain (fallback file 0600 bila gagal)
     let seed = format!("psk_{}", uuid::Uuid::new_v4().to_string().replace("-", ""));
-    let _ = fs::write(&key_file, &seed);
-    #[cfg(unix)]
-    {
-        let _ = fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600));
+    let stored_in_keyring = keyring::Entry::new("me.ppti.partisipasi-sekolah", "sqlcipher_db_key")
+        .and_then(|e| e.set_password(&seed))
+        .is_ok();
+
+    if !stored_in_keyring {
+        let _ = fs::write(&key_file, &seed);
+        #[cfg(unix)]
+        {
+            let _ = fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600));
+        }
     }
     seed
+}
+
+/// Bersihkan salinan cadangan korup lama agar tidak menumpuk di disk (sisakan maks 1 terbaru).
+fn cleanup_old_corrupt_backups(db_path: &std::path::Path) {
+    if let Some(parent) = db_path.parent() {
+        if let Ok(entries) = fs::read_dir(parent) {
+            let mut backups: Vec<std::path::PathBuf> = entries
+                .filter_map(|e| e.ok().map(|x| x.path()))
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|s| s.starts_with("partisipasi.corrupt_backup_") && s.ends_with(".db"))
+                        .unwrap_or(false)
+                })
+                .collect();
+            backups.sort();
+            if backups.len() > 1 {
+                for old in &backups[..backups.len() - 1] {
+                    let _ = fs::remove_file(old);
+                }
+            }
+        }
+    }
 }
 
 pub fn init_db_standalone() -> Result<Connection, String> {
@@ -75,6 +122,7 @@ pub fn init_db_standalone() -> Result<Connection, String> {
             let backup_path = db_path.with_extension(format!("corrupt_backup_{}.db", timestamp));
             println!("Menyimpan cadangan basis data sebelumnya ke: {:?}", backup_path);
             let _ = fs::rename(&db_path, &backup_path);
+            cleanup_old_corrupt_backups(&db_path);
 
             let conn_new = Connection::open(&db_path)
                 .map_err(|e| format!("Gagal membuka database SQLite baru: {}", e))?;
@@ -132,6 +180,7 @@ pub fn init_db(app_handle: &AppHandle) -> Result<Connection, String> {
             let backup_path = db_path.with_extension(format!("corrupt_backup_{}.db", timestamp));
             println!("Menyimpan cadangan basis data sebelumnya ke: {:?}", backup_path);
             let _ = fs::rename(&db_path, &backup_path);
+            cleanup_old_corrupt_backups(&db_path);
             
             let conn_new = Connection::open(&db_path)
                 .map_err(|e| format!("Gagal membuka database SQLite baru: {}", e))?;

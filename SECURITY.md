@@ -11,13 +11,14 @@ Aplikasi Desktop **Partisipasi Sekolah** menerapkan strategi *Defense-in-Depth* 
 ### A. Enkripsi Data Saat Tersimpan (Data-at-Rest Encryption)
 - **Teknologi Enkripsi:** **SQLCipher AES-256-CBC** dengan *PBKDF2 key derivation*.
 - **Cakupan Enkripsi:** Seluruh isi basis data SQLite lokal (`partisipasi.db`), termasuk data identitas siswa, tunggakan, transaksi kasir POS, dan buku tabungan.
-- **Kunci Enkripsi:** Diderivasi dari *API Key Terminal* unik yang dipadukan dengan *device-unique seed* berentropi tinggi.
+- **Kunci Enkripsi:** Disimpan di **OS Keychain (macOS)** / **Credential Manager (Windows)** melalui `keyring` dengan migrasi otomatis dari `.cipher_seed` lama (fallback file `0600` hanya bila keychain OS tidak tersedia).
+- **PIN Kasir Offline:** Menggunakan **PBKDF2-HMAC-SHA256** (100.000 iterasi, salt unik per perangkat) tanpa PIN bawaan `123456`, serta *lockout* 5 menit setelah 5 kali percobaan gagal.
 - **Proteksi Akses:** File `.db` yang tersimpan tidak dapat dibuka atau di-dump menggunakan CLI SQLite biasa maupun perkakas DB Browser (mengembalikan error `file is not a database`).
 
 ### B. Keamanan Komunikasi Jaringan (Data-in-Transit Encryption)
 - **Protokol:** Enkripsi wajib **TLS 1.2 / 1.3 (HTTPS)** untuk seluruh komunikasi antara aplikasi desktop dan server API pusat.
-- **Otentikasi API:** Menggunakan header kustom `X-API-Key` berbasis hash token untuk setiap request *Sync Pull* dan *Sync Push*.
-- **SSO Browser Binding:** Proses login pengguna kasir dan administrator dilakukan melalui peramban bawaan sistem menggunakan mekanisme **Deep Link Protocol (`partisipasi-sekolah://` / `partisipasi://`)**. Hal ini mencegah serangan *embedded webview credential harvesting* dan *man-in-the-middle (MITM)*.
+- **Otentikasi API:** Menggunakan *per-user Bearer token* (`Authorization: Bearer <token>`) bersama header `X-API-Key` untuk *Sync Pull* dan *Sync Push*, dengan *allowlist* tabel eksplisit di `sync.rs`.
+- **SSO Browser Binding:** Proses login pengguna kasir dan administrator dilakukan melalui peramban bawaan sistem menggunakan kode pairing 6-digit (`?code=`) melalui **Deep Link Protocol (`partisipasi-sekolah://` / `partisipasi://`)** yang diverifikasi ke peladen pusat.
 
 ### C. Proteksi Injeksi & Integritas Data
 - **Parameterized Queries:** Seluruh operasi database di layer Rust (`rusqlite`) menggunakan *prepared statements* terparameter untuk mencegah serangan *SQL Injection*.
