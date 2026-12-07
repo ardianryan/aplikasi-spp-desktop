@@ -631,29 +631,46 @@ pub fn run_slint_app() -> Result<(), Box<dyn std::error::Error>> {
                         );
 
                         if res_p.is_ok() {
-                            let state_lock = state.lock().unwrap();
-                            for item in &state_lock.cart {
-                                let det_id = Uuid::new_v4().to_string();
-                                let _ = tx.execute(
-                                    "INSERT INTO payment_details (id, payment_id, payment_assignment_id, amount, notes, created_at, sync_status)
-                                     VALUES (?1, ?2, ?3, ?4, '', ?5, 'pending_push');",
-                                    params![det_id, tx_id, item.assignment_id, item.pay_amount, now_str]
-                                );
+                            let mut detail_ok = true;
+                            {
+                                let state_lock = state.lock().unwrap();
+                                for item in &state_lock.cart {
+                                    let det_id = Uuid::new_v4().to_string();
+                                    if let Err(e) = tx.execute(
+                                        "INSERT INTO payment_details (id, payment_id, payment_assignment_id, amount, created_at, sync_status)
+                                         VALUES (?1, ?2, ?3, ?4, ?5, 'pending_push');",
+                                        params![det_id, tx_id, item.assignment_id, item.pay_amount, now_str]
+                                    ) {
+                                        eprintln!("[ERROR] Gagal insert payment_details: {}", e);
+                                        detail_ok = false;
+                                        break;
+                                    }
 
-                                // Update payment_assignments paid_amount & status
-                                // Status enum selaras web: 'lunas' atau 'cicilan' (bukan 'sebagian')
-                                // sync_status dipertahankan 'synced' agar tidak mengunci pembaruan pull dari server
-                                let _ = tx.execute(
-                                    "UPDATE payment_assignments 
-                                     SET paid_amount = paid_amount + ?1,
-                                         status = CASE 
-                                             WHEN (paid_amount + ?1 + relief_amount) >= amount THEN 'lunas'
-                                             ELSE 'cicilan'
-                                         END,
-                                         sync_status = 'synced'
-                                     WHERE id = ?2;",
-                                    params![item.pay_amount, item.assignment_id]
-                                );
+                                    // Update payment_assignments paid_amount & status
+                                    // Status enum selaras web: 'lunas' atau 'cicilan' (bukan 'sebagian')
+                                    // sync_status dipertahankan 'synced' agar tidak mengunci pembaruan pull dari server
+                                    if let Err(e) = tx.execute(
+                                        "UPDATE payment_assignments 
+                                         SET paid_amount = paid_amount + ?1,
+                                             status = CASE 
+                                                 WHEN (paid_amount + ?1 + relief_amount) >= amount THEN 'lunas'
+                                                 ELSE 'cicilan'
+                                             END,
+                                             sync_status = 'synced'
+                                         WHERE id = ?2;",
+                                        params![item.pay_amount, item.assignment_id]
+                                    ) {
+                                        eprintln!("[ERROR] Gagal update payment_assignments: {}", e);
+                                        detail_ok = false;
+                                        break;
+                                    }
+                                }
+                            }
+
+                            if !detail_ok {
+                                let _ = tx.rollback();
+                                show_toast(&app, "Gagal menyimpan rincian pembayaran ke database lokal.", true);
+                                return;
                             }
 
                             // Catat pembukuan jurnal umum (Kas Masuk) agar sinkron dengan Laporan Kas Web
@@ -2104,6 +2121,24 @@ fn generate_receipt_html(conn: &Connection, trx_code: &str, cashier_name: &str) 
             "<tr><td style=\"text-align: center;\">{}</td><td>{}</td>{}</tr>\n",
             i + 1,
             html_escape(&desc),
+            amount_cell
+        ));
+    }
+
+    if items_rows_html.is_empty() {
+        let fallback_desc = notes
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Pembayaran Sumbangan");
+        let amount_cell = if show_nominal {
+            format!("<td class=\"amount\">{}</td>", format_idr(total_amount))
+        } else {
+            "<td><span class=\"badge-lunas\">Sudah Lunas</span></td>".to_string()
+        };
+        items_rows_html.push_str(&format!(
+            "<tr><td style=\"text-align: center;\">1</td><td>{}</td>{}</tr>\n",
+            html_escape(fallback_desc),
             amount_cell
         ));
     }

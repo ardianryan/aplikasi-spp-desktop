@@ -6,6 +6,17 @@ Format dokumen ini mengacu pada [Keep a Changelog](https://keepachangelog.com/en
 
 ---
 
+## [0.2.3] - 2026-12-07
+
+### Diperbaiki (Fixed)
+- **Perbaikan Cetak Rincian Kuitansi Transaksi Lokal (`payment_details`):** Menghapus kolom `notes` yang tidak ada di skema pada `INSERT INTO payment_details` di `slint_app.rs` serta menambahkan `tx.rollback()` saat gagal agar rincian item pembayaran selalu tersimpan dan tampil pada kuitansi cetak maupun riwayat.
+- **Fallback Rincian Kuitansi Lama:** `generate_receipt_html` kini menampilkan baris *fallback* berbasis catatan/total pembayaran apabila suatu transaksi lama belum memiliki baris `payment_details`.
+
+### Diperbarui (Updated)
+- **Bundel Migrasi Performa (`033_add_performance_indexes.sql`):** Menyelaraskan `migrations_bundle` dan `migrations.rs` dengan skema indeks performa terbaru dari `partisipasi-web` (`v1.4.1`).
+
+---
+
 ## [0.2.2] - 2026-12-03
 
 ### Keamanan (Security)
