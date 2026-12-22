@@ -6,6 +6,18 @@ Format dokumen ini mengacu pada [Keep a Changelog](https://keepachangelog.com/en
 
 ---
 
+## [0.2.4] - 2026-12-22
+
+### Keamanan & Dependensi (Security & Dependencies)
+- **Perbaikan Advisory npm:** Menjalankan `npm audit fix` untuk menutup kerentanan moderate `semver` (`GHSA-rfgr-cjwv-66j6`, ReDoS).
+- **Penyelarasan Tauri JS & Core:** Memperbarui `@tauri-apps/api`, `@tauri-apps/cli`, `@tauri-apps/plugin-opener`, dan `@tauri-apps/plugin-updater` agar selaras dengan runtime Tauri `2.13.x`.
+
+### Dirapikan (Changed)
+- **Pembersihan Warning Rust:** Menghapus variabel `nama` dan `role` yang tidak terpakai pada `process_deep_link_url` di `src-tauri/src/slint_app.rs` serta menandai parameter `_nama` / `_role` di `src-tauri/src/commands.rs::save_session` (0 warning compiler).
+- **Sinkronisasi Komentar Versi:** Memperbarui komentar versi pada `src-tauri/src/bin/partisipasi.rs` menjadi `v0.2.4`.
+
+---
+
 ## [0.2.3] - 2026-12-07
 
 ### Diperbaiki (Fixed)

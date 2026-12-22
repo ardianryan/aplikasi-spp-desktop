@@ -3479,8 +3479,6 @@ fn process_deep_link_url(
     println!("[INFO] Memproses deep-link otorisasi URL...");
     let query_str = raw_url.split_once('?').map(|x| x.1).unwrap_or("");
     let mut token = String::new();
-    let mut nama = String::new();
-    let mut role = String::new();
     let mut code = String::new();
 
     for pair in query_str.split('&') {
@@ -3488,8 +3486,6 @@ fn process_deep_link_url(
             let decoded = urlencoding::decode(v).unwrap_or_else(|_| v.into()).to_string();
             match k {
                 "token" => token = decoded,
-                "nama" => nama = decoded,
-                "role" => role = decoded,
                 "code" => code = decoded,
                 _ => {}
             }

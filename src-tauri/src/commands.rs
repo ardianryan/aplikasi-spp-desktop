@@ -834,8 +834,8 @@ pub fn get_active_session(state: State<'_, DbState>) -> Result<Option<UserSessio
 #[tauri::command]
 pub async fn save_session(
     token: String,
-    nama: String,
-    role: String,
+    _nama: String,
+    _role: String,
     state: State<'_, DbState>,
 ) -> Result<UserSession, String> {
     // 1. Ambil sync config
