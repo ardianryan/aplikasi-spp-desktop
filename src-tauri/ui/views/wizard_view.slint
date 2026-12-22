@@ -5,9 +5,11 @@ export component WizardView inherits Rectangle {
 
     in-out property <int> step: 1;
     in-out property <string> api-url: "";
+    in property <string> app-version: "0.3.1";
     in property <bool> is-testing: false;
     in property <string> test-message: "";
     in property <bool> test-success: false;
+    in-out property <string> local-error: "";
 
     callback test-connection-clicked(string);
     callback finish-onboarding(string);
@@ -70,30 +72,59 @@ export component WizardView inherits Rectangle {
                         }
                     }
 
-                    // Stepper Track
+                    // Stepper Track with clear labels
                     HorizontalLayout {
-                        spacing: 8px;
-                        alignment: center;
+                        spacing: 12px;
 
-                        Rectangle {
-                            height: 6px;
+                        VerticalLayout {
                             horizontal-stretch: 1;
-                            border-radius: 3px;
-                            background: Theme.primary;
+                            spacing: 6px;
+                            Rectangle {
+                                height: 6px;
+                                border-radius: 3px;
+                                background: Theme.primary;
+                            }
+                            Text {
+                                text: "1. Ringkasan";
+                                font-size: 11px;
+                                font-weight: root.step == 1 ? 700 : 500;
+                                color: Theme.primary;
+                                horizontal-alignment: center;
+                            }
                         }
-                        Rectangle {
-                            height: 6px;
+                        VerticalLayout {
                             horizontal-stretch: 1;
-                            border-radius: 3px;
-                            background: root.step >= 2 ? Theme.primary : #e2e8f0;
-                            animate background { duration: 200ms; }
+                            spacing: 6px;
+                            Rectangle {
+                                height: 6px;
+                                border-radius: 3px;
+                                background: root.step >= 2 ? Theme.primary : #e2e8f0;
+                                animate background { duration: 200ms; }
+                            }
+                            Text {
+                                text: "2. Server Sekolah";
+                                font-size: 11px;
+                                font-weight: root.step == 2 ? 700 : 500;
+                                color: root.step >= 2 ? Theme.primary : Theme.text-muted;
+                                horizontal-alignment: center;
+                            }
                         }
-                        Rectangle {
-                            height: 6px;
+                        VerticalLayout {
                             horizontal-stretch: 1;
-                            border-radius: 3px;
-                            background: root.step >= 3 ? Theme.primary : #e2e8f0;
-                            animate background { duration: 200ms; }
+                            spacing: 6px;
+                            Rectangle {
+                                height: 6px;
+                                border-radius: 3px;
+                                background: root.step >= 3 ? Theme.primary : #e2e8f0;
+                                animate background { duration: 200ms; }
+                            }
+                            Text {
+                                text: "3. Konfirmasi";
+                                font-size: 11px;
+                                font-weight: root.step == 3 ? 700 : 500;
+                                color: root.step >= 3 ? Theme.primary : Theme.text-muted;
+                                horizontal-alignment: center;
+                            }
                         }
                     }
 
@@ -219,46 +250,74 @@ export component WizardView inherits Rectangle {
 
                         VerticalLayout {
                             spacing: 6px;
-                            Text { text: "Alamat Web Sekolah (Endpoint):"; font-size: 11px; font-weight: 600; color: Theme.text-muted; }
+                            Text { text: "Alamat Web Sekolah:"; font-size: 12px; font-weight: 600; color: Theme.text-main; }
                             Rectangle {
                                 height: 42px;
                                 background: Theme.bg-secondary;
-                                border-color: Theme.border;
-                                border-width: 1px;
+                                border-color: root.local-error != "" ? Theme.rose : url-input.has-focus ? Theme.primary : Theme.border;
+                                border-width: url-input.has-focus ? 2px : 1px;
                                 border-radius: 8px;
-                                HorizontalLayout {
-                                    padding-left: 14px;
-                                    padding-right: 14px;
-                                    if root.api-url == "": Text {
-                                        text: "https://partisipasi.sekolah.sch.id";
-                                        font-size: 13px;
-                                        color: #94a3b8;
-                                        vertical-alignment: center;
+                                if root.api-url == "": Text {
+                                    x: 14px;
+                                    y: 0px;
+                                    height: parent.height;
+                                    text: "https://partisipasi.sekolah.sch.id";
+                                    font-size: 13px;
+                                    color: #64748b;
+                                    vertical-alignment: center;
+                                }
+                                url-input := TextInput {
+                                    x: 14px;
+                                    y: 0px;
+                                    width: parent.width - 28px;
+                                    height: parent.height;
+                                    text <=> root.api-url;
+                                    font-size: 13px;
+                                    color: Theme.text-main;
+                                    vertical-alignment: center;
+                                    edited => {
+                                        root.local-error = "";
                                     }
-                                    TextInput {
-                                        text <=> root.api-url;
-                                        font-size: 13px;
-                                        vertical-alignment: center;
-                                    }
+                                }
+                            }
+                            Text {
+                                text: "Masukkan domain utama web sekolah tanpa /api/v1. Gunakan https:// untuk keamanan data (http:// hanya untuk localhost).";
+                                font-size: 11px;
+                                color: Theme.text-muted;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        if root.local-error != "": Rectangle {
+                            background: #fef2f2;
+                            border-color: #fecaca;
+                            border-width: 1px;
+                            border-radius: 6px;
+                            VerticalLayout {
+                                padding: 10px;
+                                Text {
+                                    text: root.local-error;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: Theme.rose;
+                                    wrap: word-wrap;
                                 }
                             }
                         }
 
                         if root.test-message != "": Rectangle {
-                            height: 38px;
                             background: root.test-success ? #f0fdf4 : #fef2f2;
                             border-color: root.test-success ? #bbf7d0 : #fecaca;
                             border-width: 1px;
                             border-radius: 6px;
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
+                            VerticalLayout {
+                                padding: 10px;
                                 Text {
                                     text: root.test-message;
                                     font-size: 12px;
                                     font-weight: 600;
                                     color: root.test-success ? Theme.emerald : Theme.rose;
-                                    vertical-alignment: center;
+                                    wrap: word-wrap;
                                 }
                             }
                         }
@@ -316,7 +375,14 @@ export component WizardView inherits Rectangle {
                                 border-radius: 8px;
                                 animate background { duration: 150ms; }
                                 touch-next-2 := TouchArea {
-                                    clicked => { root.step = 3; }
+                                    clicked => {
+                                        if root.api-url == "" {
+                                            root.local-error = "Masukkan alamat web sekolah terlebih dahulu sebelum melanjutkan.";
+                                        } else {
+                                            root.local-error = "";
+                                            root.step = 3;
+                                        }
+                                    }
                                     mouse-cursor: pointer;
                                 }
                                 Text {
@@ -395,7 +461,7 @@ export component WizardView inherits Rectangle {
                                 HorizontalLayout {
                                     alignment: space-between;
                                     Text { text: "Versi Aplikasi:"; font-size: 12px; color: Theme.text-muted; }
-                                    Text { text: "v0.2.0"; font-size: 12px; font-weight: 700; color: Theme.text-main; }
+                                    Text { text: "v" + root.app-version; font-size: 12px; font-weight: 700; color: Theme.text-main; }
                                 }
                             }
                         }

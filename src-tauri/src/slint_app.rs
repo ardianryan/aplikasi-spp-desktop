@@ -1076,17 +1076,15 @@ pub fn run_slint_app() -> Result<(), Box<dyn std::error::Error>> {
         let conn_arc = Arc::clone(&conn_arc);
         let app_weak = app_weak.clone();
         app.on_save_server_url(move |raw_url_slint| {
-            let mut raw_url = raw_url_slint.to_string().trim().to_string();
-            if raw_url.is_empty() {
-                if let Some(app) = app_weak.upgrade() {
-                    app.set_login_error("Alamat peladen server tidak boleh kosong.".into());
+            let clean_url = match crate::sync::normalize_and_validate_api_url(&raw_url_slint.to_string()) {
+                Ok(u) => u,
+                Err(err) => {
+                    if let Some(app) = app_weak.upgrade() {
+                        app.set_login_error(err.into());
+                    }
+                    return;
                 }
-                return;
-            }
-            if !raw_url.starts_with("http://") && !raw_url.starts_with("https://") {
-                raw_url = format!("https://{}", raw_url);
-            }
-            let clean_url = raw_url.trim_end_matches('/').to_string();
+            };
 
             if let Ok(conn) = conn_arc.lock() {
                 let _ = conn.execute(
@@ -1267,19 +1265,16 @@ pub fn run_slint_app() -> Result<(), Box<dyn std::error::Error>> {
         let conn_arc = Arc::clone(&conn_arc);
         let app_weak = app_weak.clone();
         app.on_save_sync_settings(move |url_slint| {
-            let mut raw_url = url_slint.to_string().trim().to_string();
-
-            if raw_url.is_empty() {
-                if let Some(app) = app_weak.upgrade() {
-                    app.set_sync_toast_message("Alamat URL server tidak boleh kosong.".into());
-                    app.set_sync_toast_is_error(true);
+            let clean_url = match crate::sync::normalize_and_validate_api_url(&url_slint.to_string()) {
+                Ok(u) => u,
+                Err(err) => {
+                    if let Some(app) = app_weak.upgrade() {
+                        app.set_sync_toast_message(err.into());
+                        app.set_sync_toast_is_error(true);
+                    }
+                    return;
                 }
-                return;
-            }
-            if !raw_url.starts_with("http://") && !raw_url.starts_with("https://") {
-                raw_url = format!("https://{}", raw_url);
-            }
-            let clean_url = raw_url.trim_end_matches('/').to_string();
+            };
 
             if let Ok(conn) = conn_arc.lock() {
                 let _ = conn.execute(
@@ -1298,24 +1293,20 @@ pub fn run_slint_app() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    // Test Sync Connection from Sync Tab
+    // Test Sync Connection from Sync Tab (public /api/v1/ping without leaking stored credentials)
     {
-        let conn_arc = Arc::clone(&conn_arc);
         let app_weak = app_weak.clone();
         app.on_test_sync_connection(move |url_slint| {
-            let mut raw_url = url_slint.to_string().trim().to_string();
-
-            if raw_url.is_empty() {
-                if let Some(app) = app_weak.upgrade() {
-                    app.set_test_connection_result("URL server tidak boleh kosong.".into());
-                    show_toast(&app, "URL server tidak boleh kosong.", true);
+            let clean_url = match crate::sync::normalize_and_validate_api_url(&url_slint.to_string()) {
+                Ok(u) => u,
+                Err(err) => {
+                    if let Some(app) = app_weak.upgrade() {
+                        app.set_test_connection_result(err.clone().into());
+                        show_toast(&app, &err, true);
+                    }
+                    return;
                 }
-                return;
-            }
-            if !raw_url.starts_with("http://") && !raw_url.starts_with("https://") {
-                raw_url = format!("https://{}", raw_url);
-            }
-            let clean_url = raw_url.trim_end_matches('/').to_string();
+            };
 
             if let Some(app) = app_weak.upgrade() {
                 app.set_is_testing_connection(true);
@@ -1323,36 +1314,19 @@ pub fn run_slint_app() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             let app_weak2 = app_weak.clone();
-            let token_opt = {
-                if let Ok(conn) = conn_arc.lock() {
-                    conn.query_row(
-                        "SELECT value FROM settings WHERE key = 'api_key' UNION SELECT value FROM settings WHERE key = 'api_token' UNION SELECT token FROM user_tokens ORDER BY expires_at DESC LIMIT 1;",
-                        [],
-                        |r| r.get::<_, String>(0)
-                    ).ok()
-                } else {
-                    None
-                }
-            };
-
             std::thread::spawn(move || {
                 let ping_url = format!("{}/api/v1/ping", clean_url);
                 let rt = tokio::runtime::Runtime::new();
                 let res = if let Ok(rt) = rt {
                     rt.block_on(async {
                         let client = reqwest::Client::builder()
+                            .redirect(reqwest::redirect::Policy::none())
                             .timeout(std::time::Duration::from_secs(6))
                             .build()
                             .map_err(|e| e.to_string())?;
 
-                        let mut req = client.get(&ping_url);
-                        if let Some(ref tok) = token_opt {
-                            if !tok.is_empty() {
-                                req = req.header("X-API-Key", tok)
-                                         .header("Authorization", format!("Bearer {}", tok));
-                            }
-                        }
-                        let resp = req.send().await.map_err(|e| format!("Tidak dapat menghubungi server: {}", e))?;
+                        let resp = client.get(&ping_url).send().await
+                            .map_err(|e| format!("Tidak dapat menghubungi server: {}", e))?;
                         let status = resp.status();
                         if status.is_success() {
                             let payload: serde_json::Value = resp.json().await.unwrap_or_default();
@@ -1415,41 +1389,43 @@ pub fn run_slint_app() -> Result<(), Box<dyn std::error::Error>> {
     {
         let app_weak = app_weak.clone();
         app.on_test_wizard_connection(move |url_slint| {
-            let mut raw_url = url_slint.to_string().trim().to_string();
-            if raw_url.is_empty() {
-                if let Some(app) = app_weak.upgrade() {
-                    app.set_wizard_test_message("URL server tidak boleh kosong.".into());
-                    app.set_wizard_test_success(false);
+            let clean_url = match crate::sync::normalize_and_validate_api_url(&url_slint.to_string()) {
+                Ok(u) => u,
+                Err(err) => {
+                    if let Some(app) = app_weak.upgrade() {
+                        app.set_wizard_test_message(err.into());
+                        app.set_wizard_test_success(false);
+                    }
+                    return;
                 }
-                return;
-            }
-            if !raw_url.starts_with("http://") && !raw_url.starts_with("https://") {
-                raw_url = format!("https://{}", raw_url);
-            }
-            let clean_url = raw_url.trim_end_matches('/').to_string();
+            };
 
             if let Some(app) = app_weak.upgrade() {
                 app.set_is_testing_wizard(true);
                 app.set_wizard_test_message("Menguji koneksi ke peladen...".into());
+                app.set_wizard_test_success(false);
             }
 
             let app_weak2 = app_weak.clone();
             std::thread::spawn(move || {
-                let ping_url = format!("{}/api/v1/sync/status", clean_url);
+                let ping_url = format!("{}/api/v1/ping", clean_url);
                 let rt = tokio::runtime::Runtime::new();
                 let res = if let Ok(rt) = rt {
                     rt.block_on(async {
                         let client = reqwest::Client::builder()
+                            .redirect(reqwest::redirect::Policy::none())
                             .timeout(std::time::Duration::from_secs(6))
                             .build()
                             .map_err(|e| e.to_string())?;
                         let resp = client.get(&ping_url).send().await
                             .map_err(|e| format!("Tidak dapat terhubung: {}", e))?;
                         let st = resp.status();
-                        if st.is_success() || st.as_u16() == 401 {
-                            Ok(format!("Terhubung ke peladen (HTTP {})", st.as_u16()))
+                        if st.is_success() {
+                            let payload: serde_json::Value = resp.json().await.unwrap_or_default();
+                            let school = payload["school_name"].as_str().unwrap_or("Server Partisipasi");
+                            Ok(format!("Terhubung ke {}", school))
                         } else {
-                            Err(format!("Peladen merespons status {}", st.as_u16()))
+                            Err(format!("Peladen merespons status HTTP {}", st.as_u16()))
                         }
                     })
                 } else {
@@ -1480,11 +1456,17 @@ pub fn run_slint_app() -> Result<(), Box<dyn std::error::Error>> {
         let conn_arc = Arc::clone(&conn_arc);
         let app_weak = app_weak.clone();
         app.on_finish_wizard(move |url_slint| {
-            let mut raw_url = url_slint.to_string().trim().to_string();
-            if !raw_url.starts_with("http://") && !raw_url.starts_with("https://") {
-                raw_url = format!("https://{}", raw_url);
-            }
-            let clean_url = raw_url.trim_end_matches('/').to_string();
+            let clean_url = match crate::sync::normalize_and_validate_api_url(&url_slint.to_string()) {
+                Ok(u) => u,
+                Err(err) => {
+                    if let Some(app) = app_weak.upgrade() {
+                        app.set_wizard_test_message(err.clone().into());
+                        app.set_wizard_test_success(false);
+                        show_toast(&app, &err, true);
+                    }
+                    return;
+                }
+            };
 
             if let Ok(conn) = conn_arc.lock() {
                 let _ = conn.execute(
@@ -2637,6 +2619,11 @@ fn send_receipt_to_printer(conn: &Connection, trx_code: &str, cashier_name: &str
         .open(&tmp_path)
         .and_then(|mut f| {
             use std::io::Write;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
+            }
             f.write_all(html_content.as_bytes())
         })
         .map_err(|e| format!("Gagal membuat berkas kuitansi cetak: {}", e))?;
@@ -2644,7 +2631,8 @@ fn send_receipt_to_printer(conn: &Connection, trx_code: &str, cashier_name: &str
     // Buka berkas HTML menggunakan jendela dialog mandiri atau penampil dokumen sistem
     #[cfg(windows)]
     {
-        let file_url = format!("file:///{}", tmp_path.display().to_string().replace('\\', "/"));
+        let normalized_path = tmp_path.display().to_string().replace('\\', "/");
+        let file_url = format!("file:///{}", normalized_path.replace(' ', "%20"));
         let edge_candidates = [
             r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
             r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",

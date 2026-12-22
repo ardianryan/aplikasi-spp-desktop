@@ -18,17 +18,58 @@ pub struct VerifyTokenResult {
     pub api_key: String,
 }
 
+pub fn normalize_and_validate_api_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Alamat URL peladen tidak boleh kosong.".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_whitespace()) {
+        return Err("Alamat URL peladen tidak boleh mengandung spasi.".to_string());
+    }
+
+    let with_scheme = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else if trimmed.contains("://") {
+        return Err("Protokol tidak didukung. Gunakan https:// untuk peladen sekolah.".to_string());
+    } else {
+        format!("https://{}", trimmed)
+    };
+
+    let parsed = reqwest::Url::parse(&with_scheme)
+        .map_err(|_| "Format alamat URL peladen tidak valid. Contoh: https://partisipasi.sekolah.sch.id".to_string())?;
+
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Alamat URL tidak boleh menyertakan username atau kata sandi.".to_string());
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err("Masukkan alamat dasar peladen saja tanpa parameter query atau tanda #.".to_string());
+    }
+
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "Alamat domain/IP peladen tidak valid.".to_string())?;
+
+    let is_loopback = matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]");
+    if parsed.scheme() == "http" && !is_loopback {
+        return Err("Koneksi wajib menggunakan https:// untuk keamanan token dan data siswa (http:// hanya diizinkan untuk localhost).".to_string());
+    }
+
+    Ok(parsed.as_str().trim_end_matches('/').to_string())
+}
+
 pub async fn verify_token_with_server(
     api_url: &str,
     api_key: &str,
     token: &str,
 ) -> Result<VerifyTokenResult, String> {
+    let clean_url = normalize_and_validate_api_url(api_url)?;
     let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(10))
         .build()
         .map_err(|e| format!("Gagal inisialisasi HTTP client: {}", e))?;
 
-    let url = format!("{}/api/v1/auth/verify-token", api_url.trim_end_matches('/'));
+    let url = format!("{}/api/v1/auth/verify-token", clean_url);
 
     let mut req = client.post(&url)
         .json(&serde_json::json!({ "token": token }));
@@ -70,12 +111,14 @@ pub async fn exchange_code_with_server(
     api_key: &str,
     code: &str,
 ) -> Result<ExchangeCodeResult, String> {
+    let clean_url = normalize_and_validate_api_url(api_url)?;
     let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(10))
         .build()
         .map_err(|e| format!("Gagal inisialisasi HTTP client: {}", e))?;
 
-    let url = format!("{}/api/v1/auth/exchange-code", api_url.trim_end_matches('/'));
+    let url = format!("{}/api/v1/auth/exchange-code", clean_url);
 
     let mut req = client.post(&url)
         .json(&serde_json::json!({ "code": code.trim() }));
@@ -349,8 +392,10 @@ fn get_pending_records(conn: &Connection, table_name: &str) -> Result<Vec<Value>
 
 // Fungsi async murni untuk mengunduh payload dari server (Tanpa menahan koneksi SQLite)
 pub async fn fetch_pull_payload(api_url: &str, api_key: &str, api_token: &str, last_synced: &str) -> Result<Value, String> {
+    let clean_url = normalize_and_validate_api_url(api_url)?;
     let client = reqwest::Client::builder()
         .http1_only()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(45))
         .tcp_keepalive(std::time::Duration::from_secs(15))
         .build()
@@ -358,9 +403,9 @@ pub async fn fetch_pull_payload(api_url: &str, api_key: &str, api_token: &str, l
 
     let clean_since = last_synced.trim();
     let url = if clean_since.is_empty() || clean_since.starts_with("1970") {
-        format!("{}/api/v1/sync/pull", api_url.trim_end_matches('/'))
+        format!("{}/api/v1/sync/pull", clean_url)
     } else {
-        format!("{}/api/v1/sync/pull?since={}", api_url.trim_end_matches('/'), urlencoding::encode(clean_since))
+        format!("{}/api/v1/sync/pull?since={}", clean_url, urlencoding::encode(clean_since))
     };
     println!("Pulling data from: {}", url);
 
@@ -490,14 +535,16 @@ pub async fn upload_push_payload(
     payload_map: &HashMap<String, Vec<Value>>,
     total_pending: usize,
 ) -> Result<HashMap<String, Vec<String>>, String> {
+    let clean_url = normalize_and_validate_api_url(api_url)?;
     let client = reqwest::Client::builder()
         .http1_only()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(45))
         .tcp_keepalive(std::time::Duration::from_secs(15))
         .build()
         .map_err(|e| format!("Gagal menginisialisasi HTTP client: {}", e))?;
 
-    let url = format!("{}/api/v1/sync/push", api_url.trim_end_matches('/'));
+    let url = format!("{}/api/v1/sync/push", clean_url);
     println!("Pushing data ({}) to: {}", total_pending, url);
 
     let mut last_err = String::new();
@@ -637,5 +684,26 @@ mod tests {
 
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM users WHERE id = 'usr-to-delete';", [], |r| r.get(0)).unwrap();
         assert_eq!(count, 0, "Record yang tercantum di tombstones harus terhapus dari SQLite");
+    }
+
+    #[test]
+    fn test_normalize_and_validate_api_url() {
+        assert_eq!(
+            normalize_and_validate_api_url("partisipasi.sekolah.sch.id/").unwrap(),
+            "https://partisipasi.sekolah.sch.id"
+        );
+        assert_eq!(
+            normalize_and_validate_api_url("http://127.0.0.1:8081/").unwrap(),
+            "http://127.0.0.1:8081"
+        );
+        assert_eq!(
+            normalize_and_validate_api_url("http://localhost:8081").unwrap(),
+            "http://localhost:8081"
+        );
+        assert!(normalize_and_validate_api_url("").is_err());
+        assert!(normalize_and_validate_api_url("http://partisipasi.sekolah.sch.id").is_err());
+        assert!(normalize_and_validate_api_url("ftp://partisipasi.sekolah.sch.id").is_err());
+        assert!(normalize_and_validate_api_url("https://user:pass@partisipasi.sekolah.sch.id").is_err());
+        assert!(normalize_and_validate_api_url("https://partisipasi.sekolah.sch.id?foo=bar").is_err());
     }
 }

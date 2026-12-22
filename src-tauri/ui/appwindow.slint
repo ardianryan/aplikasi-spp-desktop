@@ -198,6 +198,7 @@ export component AppWindow inherits Window {
     // -1. Setup Wizard Onboarding (Bila instalasi awal pertama kali)
     if root.is-fresh-install: WizardView {
         api-url: root.api-endpoint-url;
+        app-version: root.app-version;
         is-testing: root.is-testing-wizard;
         test-message: root.wizard-test-message;
         test-success: root.wizard-test-success;

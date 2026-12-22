@@ -6,6 +6,20 @@ Format dokumen ini mengacu pada [Keep a Changelog](https://keepachangelog.com/en
 
 ---
 
+## [0.3.1] - 2026-12-22
+
+### Keamanan (Security Audit)
+- **Penegakan HTTPS & Validasi URL Terpusat (`sync.rs`, `slint_app.rs`):** Menambahkan `normalize_and_validate_api_url` pada seluruh handler URL (`save_server_url`, `save_sync_settings`, `test_sync_connection`, `test_wizard_connection`, `finish_wizard`, dan fungsi sync). Menolak protokol `http://` ke host non-loopback, kredensial tersemat (`user:pass@`), query string, serta menonaktifkan HTTP redirect otomatis (`redirect::Policy::none()`) agar token/`X-API-Key` tidak pernah bocor.
+- **Perbaikan Kebocoran Kredensial Uji Sambungan:** `on_test_sync_connection` tidak lagi mengirim `X-API-Key`/`Bearer` token ke URL yang belum diverifikasi saat menguji `/api/v1/ping`.
+- **Hardening File Kuitansi Cetak:** Menambahkan izin eksplisit `0600` pada file HTML kuitansi sementara di macOS/Linux serta encoding spasi `%20` untuk argumen `file:///` pada Microsoft Edge di Windows.
+
+### Diperbaiki (Fixed) & UI/UX
+- **Perbaikan Endpoint Uji Koneksi Setup Wizard:** Mengganti endpoint yang tidak ada (`/api/v1/sync/status`, selalu 404) menjadi `/api/v1/ping` yang menampilkan nama sekolah dari server.
+- **Perbaikan Query SQL Uji Sambungan:** Menghapus query `UNION ... ORDER BY expires_at` yang gagal di SQLite pada `on_test_sync_connection`.
+- **Penyempurnaan UI/UX Setup Wizard (`wizard_view.slint`):** Menambahkan label tahapan (`1. Ringkasan`, `2. Server Sekolah`, `3. Konfirmasi`), memperbaiki posisi placeholder input URL, menambahkan indikator fokus & petunjuk format domain, validasi sebelum lanjut ke langkah 3, wrapping teks pesan error, dan binding versi dinamis (`app-version`).
+
+---
+
 ## [0.3.0] - 2026-12-22
 
 ### Diubah (Changed) — Migrasi 100% Slint Native Rust
