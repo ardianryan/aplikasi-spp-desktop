@@ -50,7 +50,8 @@ export component AppWindow inherits Window {
     background: Theme.bg-primary;
 
     // Window Branding & Feature Flags
-    in property <string> window-title: "Partisipasi Sekolah Desktop v0.2.0";
+    in property <string> window-title: "Partisipasi Sekolah Desktop";
+    in property <string> app-version: "0.3.0";
     in property <bool> savings-enabled: false;
     in property <bool> has-school-logo: false;
     in property <image> school-logo;
@@ -150,6 +151,8 @@ export component AppWindow inherits Window {
     in-out property <bool> show-about-modal: false;
     in-out property <string> update-status-text: "";
     in-out property <bool> is-checking-update: false;
+    in-out property <bool> update-available: false;
+    in-out property <string> update-download-url: "https://github.com/ardianryan/aplikasi-spp-desktop/releases/latest";
 
     // In-App Receipt Modal State
     in-out property <bool> show-receipt-modal: false;
@@ -185,6 +188,7 @@ export component AppWindow inherits Window {
     callback test-wizard-connection(string);
     callback finish-wizard(string);
     callback check-for-updates();
+    callback open-update-url(string);
     callback save-server-url(string);
     callback sso-login();
     callback code-login(string);
@@ -1131,12 +1135,12 @@ export component AppWindow inherits Window {
                         HorizontalLayout {
                             alignment: space-between;
                             Text { text: "Status:"; font-size: 11px; color: Theme.text-muted; }
-                            Text { text: "Siap Digunakan (v0.2.0)"; font-size: 11px; font-weight: 600; color: Theme.primary; }
+                            Text { text: "Siap Digunakan (v" + root.app-version + ")"; font-size: 11px; font-weight: 600; color: Theme.primary; }
                         }
                     }
                 }
 
-                // Status Pembaruan Otomatis Card
+                // Status Pembaruan Aplikasi Card
                 Rectangle {
                     background: #f0fdf4;
                     border-color: #bbf7d0;
@@ -1147,15 +1151,16 @@ export component AppWindow inherits Window {
                         padding: 10px;
                         spacing: 4px;
                         Text {
-                            text: "Status Pembaruan Otomatis:";
+                            text: "Status Pembaruan Aplikasi:";
                             font-size: 11px;
                             font-weight: 700;
                             color: Theme.emerald;
                         }
                         Text {
-                            text: root.update-status-text != "" ? root.update-status-text : "Aplikasi menggunakan versi terbaru (v0.2.0).";
+                            text: root.update-status-text != "" ? root.update-status-text : ("Aplikasi menggunakan versi terbaru (v" + root.app-version + ").");
                             font-size: 11px;
                             color: Theme.text-main;
+                            wrap: word-wrap;
                         }
                     }
                 }
@@ -1164,6 +1169,26 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     spacing: 10px;
                     alignment: end;
+
+                    if root.update-available: Rectangle {
+                        width: 130px;
+                        height: 36px;
+                        background: touch-open-update.has-hover ? Theme.emerald-hover : Theme.emerald;
+                        border-radius: 6px;
+                        animate background { duration: 150ms; }
+                        touch-open-update := TouchArea {
+                            clicked => { root.open-update-url(root.update-download-url); }
+                            mouse-cursor: pointer;
+                        }
+                        Text {
+                            text: "Buka Unduhan";
+                            font-size: 12px;
+                            font-weight: 700;
+                            color: white;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
 
                     Rectangle {
                         width: 160px;

@@ -105,9 +105,11 @@ fn check_updates_background(app_weak: slint::Weak<AppWindow>) {
         let rt = tokio::runtime::Runtime::new();
         if let Ok(rt) = rt {
             rt.block_on(async {
-                let endpoint = "https://github.com/ardianryan/aplikasi-spp-desktop/releases/latest/download/latest.json";
+                let current_ver = env!("CARGO_PKG_VERSION");
+                let endpoint = "https://api.github.com/repos/ardianryan/aplikasi-spp-desktop/releases/latest";
                 let client = match reqwest::Client::builder()
-                    .timeout(std::time::Duration::from_secs(5))
+                    .user_agent(format!("partisipasi-sekolah/{}", current_ver))
+                    .timeout(std::time::Duration::from_secs(6))
                     .build() {
                     Ok(c) => c,
                     Err(_) => return,
@@ -115,30 +117,43 @@ fn check_updates_background(app_weak: slint::Weak<AppWindow>) {
                 match client.get(endpoint).send().await {
                     Ok(resp) if resp.status().is_success() => {
                         if let Ok(val) = resp.json::<serde_json::Value>().await {
-                            let current_ver = env!("CARGO_PKG_VERSION");
-                            let remote_ver = val.get("version").and_then(|v| v.as_str()).unwrap_or(current_ver);
+                            let remote_ver = val
+                                .get("tag_name")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or(current_ver);
+                            let download_url = val
+                                .get("html_url")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("https://github.com/ardianryan/aplikasi-spp-desktop/releases/latest")
+                                .to_string();
                             let clean_remote = remote_ver.trim_start_matches('v');
                             let clean_current = current_ver.trim_start_matches('v');
-                            let status_text = if clean_remote == clean_current {
-                                format!("Aplikasi sudah menggunakan versi terbaru (v{}).", current_ver)
+                            let is_newer = clean_remote != clean_current;
+                            let status_text = if is_newer {
+                                format!("Tersedia versi baru (v{}). Klik Buka Unduhan untuk memperbarui.", clean_remote)
                             } else {
-                                format!("Tersedia versi baru (v{}). Silakan unduh di GitHub Release.", clean_remote)
+                                format!("Aplikasi sudah menggunakan versi terbaru (v{}).", current_ver)
                             };
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(app) = app_weak.upgrade() {
                                     app.set_update_status_text(status_text.into());
+                                    app.set_update_available(is_newer);
+                                    app.set_update_download_url(download_url.into());
+                                    app.set_is_checking_update(false);
                                 }
                             });
+                            return;
                         }
                     }
-                    _ => {
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(app) = app_weak.upgrade() {
-                                app.set_update_status_text("Aplikasi menggunakan versi terbaru (v0.2.1).".into());
-                            }
-                        });
-                    }
+                    _ => {}
                 }
+                let fallback_text = format!("Gagal memeriksa pembaruan. Versi saat ini: v{}.", current_ver);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(app) = app_weak.upgrade() {
+                        app.set_update_status_text(fallback_text.into());
+                        app.set_is_checking_update(false);
+                    }
+                });
             });
         }
     });
@@ -1494,9 +1509,20 @@ pub fn run_slint_app() -> Result<(), Box<dyn std::error::Error>> {
         let app_weak = app_weak.clone();
         app.on_check_for_updates(move || {
             if let Some(app) = app_weak.upgrade() {
-                app.set_update_status_text("Sedang memeriksa versi terbaru dari repositori resmi...".into());
+                app.set_is_checking_update(true);
+                app.set_update_status_text("Sedang memeriksa versi terbaru dari GitHub Releases...".into());
             }
             check_updates_background(app_weak.clone());
+        });
+    }
+
+    // Buka halaman unduhan rilis resmi di peramban
+    {
+        app.on_open_update_url(move |url| {
+            let trimmed = url.trim();
+            if trimmed.starts_with("https://github.com/ardianryan/aplikasi-spp-desktop/releases") {
+                let _ = open::that(trimmed);
+            }
         });
     }
 
@@ -1803,6 +1829,7 @@ fn update_branding_and_settings(app: &AppWindow, conn: &Connection) {
     } else {
         "Partisipasi Sekolah Desktop v0.2.1".to_string()
     };
+    app.set_app_version(env!("CARGO_PKG_VERSION").into());
     app.set_window_title(win_title.into());
 
     let savings_enabled: String = conn.query_row(

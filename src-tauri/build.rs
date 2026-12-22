@@ -2,7 +2,6 @@ use std::fs;
 use std::path::Path;
 
 fn main() {
-    // Try multiple possible paths to locate the database migrations
     let paths = vec![
         "../../partisipasi-web/database/migrations",
         "../../partisipasi-sekolah/database/migrations",
@@ -38,7 +37,6 @@ fn main() {
         println!("cargo:warning=Warning: Database migrations directory not found. Using existing migrations if any.");
     }
 
-    // Now, generate src/migrations.rs containing compile-time references to all SQL files
     let mut sql_files = Vec::new();
     if target_migration_dir.exists() {
         if let Ok(entries) = fs::read_dir(target_migration_dir) {
@@ -53,7 +51,6 @@ fn main() {
         }
     }
 
-    // Sort files to guarantee order
     sql_files.sort();
 
     let mut code = String::new();
@@ -71,9 +68,18 @@ fn main() {
     println!("cargo:warning=Generated src/migrations.rs with {} migration files.", sql_files.len());
 
     #[cfg(target_os = "windows")]
-    println!("cargo:rustc-link-lib=user32");
+    {
+        println!("cargo:rustc-link-lib=user32");
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon("icons/icon.ico");
+        res.set("ProductName", "Partisipasi Sekolah");
+        res.set("CompanyName", "PMTI SMAN 1 GEDEG");
+        res.set("FileDescription", "Aplikasi Kasir POS dan Pembayaran Sumbangan Sekolah Desktop");
+        res.set("LegalCopyright", "Copyright (c) 2026 Ardian Ryan / PMTI SMAN 1 GEDEG");
+        res.set("InternalName", "partisipasi-sekolah");
+        res.set("OriginalFilename", "partisipasi-sekolah.exe");
+        res.compile().expect("Gagal menyematkan metadata PE Windows");
+    }
 
     slint_build::compile("ui/appwindow.slint").unwrap();
-
-    tauri_build::build();
 }

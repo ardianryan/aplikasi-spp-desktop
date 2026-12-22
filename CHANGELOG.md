@@ -6,6 +6,21 @@ Format dokumen ini mengacu pada [Keep a Changelog](https://keepachangelog.com/en
 
 ---
 
+## [0.3.0] - 2026-12-22
+
+### Diubah (Changed) — Migrasi 100% Slint Native Rust
+- **Menghapus Tauri & React WebView Sepenuhnya:** Menghapus `src/`, `package.json`, `vite.config.ts`, `tsconfig*.json`, `tauri.conf.json`, `capabilities/`, dan dependensi `tauri` / `tauri-plugin-*` dari `Cargo.toml`. Aplikasi kini dibangun sebagai biner **Slint Native Rust murni** dari `src-tauri/src/main.rs`.
+- **Pembersihan `commands.rs` & `db.rs`:** Menyimpan hanya fungsi inti standalone (`perform_sync`, `perform_full_sync`, `verify_offline_pin_conn`, dll.) tanpa wrapper IPC Tauri.
+- **Pemeriksa Pembaruan GitHub Releases API:** Memperbarui `check_updates_background` di `slint_app.rs` agar menggunakan endpoint resmi `api.github.com/repos/ardianryan/aplikasi-spp-desktop/releases/latest`, menyelaraskan versi dinamis (`env!("CARGO_PKG_VERSION")`), dan menambahkan tombol **Buka Unduhan** di dialog Tentang.
+
+### Ditambahkan (Added) — EULA & Standar Packaging Windows/macOS
+- **EULA Standar (`EULA.txt`):** Menambahkan perjanjian lisensi pengguna akhir dalam bahasa Indonesia (hak cipta, batasan lisensi, keamanan data SQLCipher/UU PDP, dan disclaimer).
+- **Installer Windows NSIS (`installer/windows/installer.nsi`):** Menampilkan halaman persetujuan **EULA**, mendaftarkan shortcut, uninstaller, protokol `partisipasi-sekolah://`, dan metadata publisher resmi (`PMTI SMAN 1 GEDEG`).
+- **Metadata PE Windows (`winresource`):** Menyematkan `ProductName`, `CompanyName`, `FileDescription`, `LegalCopyright`, dan `icon.ico` langsung ke executable Windows melalui `build.rs`.
+- **GitHub Actions CI/CD Baru (`.github/workflows/release.yml`):** Membangun `.dmg` (macOS arm64) dan NSIS `-setup.exe` (Windows x64) langsung dari biner Slint murni, dilengkapi dukungan opsional *Authenticode code signing* via secrets `WINDOWS_CERT_PFX_BASE64` & `WINDOWS_CERT_PASSWORD`.
+
+---
+
 ## [0.2.4] - 2026-12-22
 
 ### Keamanan & Dependensi (Security & Dependencies)

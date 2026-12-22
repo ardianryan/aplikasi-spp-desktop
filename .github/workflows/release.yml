@@ -1,4 +1,4 @@
-name: Build & Release Desktop Installers (Windows & macOS)
+name: Build & Release Desktop Installers (Slint Native)
 
 on:
   push:
@@ -7,89 +7,152 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag versi rilis (contoh: v0.2.0)'
+        description: 'Tag versi rilis (contoh: v0.3.0)'
         required: false
-        default: 'v0.2.0'
+        default: 'v0.3.0'
+
+permissions:
+  contents: write
 
 jobs:
-  release:
-    permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: 'macos-latest'
-            args: '--target aarch64-apple-darwin'
-          - platform: 'windows-latest'
-            args: ''
-
-    runs-on: ${{ matrix.platform }}
-
+  build-macos:
+    runs-on: macos-latest
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: 'npm'
-
       - name: Install Rust Stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
+          targets: aarch64-apple-darwin
 
-      - name: Install & Detect OpenSSL (Windows Only)
-        if: matrix.platform == 'windows-latest'
+      - name: Build Slint Release Binary (macOS arm64)
+        working-directory: src-tauri
+        run: cargo build --release --target aarch64-apple-darwin
+
+      - name: Package .app & .dmg
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          APP_DIR="dist/Partisipasi Sekolah.app"
+          mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+          cp "src-tauri/target/aarch64-apple-darwin/release/partisipasi-sekolah" "$APP_DIR/Contents/MacOS/partisipasi-sekolah"
+          cp "src-tauri/icons/icon.icns" "$APP_DIR/Contents/Resources/icon.icns"
+          cat > "$APP_DIR/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>Partisipasi Sekolah</string>
+            <key>CFBundleDisplayName</key>
+            <string>Partisipasi Sekolah</string>
+            <key>CFBundleIdentifier</key>
+            <string>me.ppti.partisipasi-sekolah</string>
+            <key>CFBundleVersion</key>
+            <string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VERSION}</string>
+            <key>CFBundleExecutable</key>
+            <string>partisipasi-sekolah</string>
+            <key>CFBundleIconFile</key>
+            <string>icon.icns</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+            <key>CFBundleURLTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleURLName</key>
+                <string>Partisipasi Sekolah Auth</string>
+                <key>CFBundleURLSchemes</key>
+                <array>
+                  <string>partisipasi-sekolah</string>
+                </array>
+              </dict>
+            </array>
+          </dict>
+          </plist>
+          EOF
+          codesign --force --deep --sign - "$APP_DIR"
+          hdiutil create -volname "Partisipasi Sekolah" -srcfolder "$APP_DIR" -ov -format UDZO "dist/Partisipasi-Sekolah-${VERSION}-macos-arm64.dmg"
+
+      - name: Upload macOS Artifact to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: Partisipasi Sekolah Desktop ${{ inputs.tag || github.ref_name }}
+          body: 'Aplikasi Kasir POS & Pembayaran Sumbangan Sekolah (Slint Native Rust). Unduh installer `.exe` untuk Windows atau `.dmg` untuk macOS di bawah ini.'
+          files: dist/Partisipasi-Sekolah-*-macos-arm64.dmg
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust Stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install NSIS & OpenSSL
         shell: powershell
         run: |
+          choco install nsis openssl -y --no-progress
           $dir = $null
-          if (Test-Path "C:\Program Files\OpenSSL\include\openssl\crypto.h") {
-            $dir = "C:\Program Files\OpenSSL"
-          } elseif (Test-Path "C:\Program Files\OpenSSL-Win64\include\openssl\crypto.h") {
-            $dir = "C:\Program Files\OpenSSL-Win64"
-          } elseif (Test-Path "C:\tools\openssl\include\openssl\crypto.h") {
-            $dir = "C:\tools\openssl"
-          } else {
-            Write-Host "OpenSSL not found in standard paths, installing..."
-            try {
-              choco install openssl -y --no-progress
-            } catch {
-              Write-Host "Choco install failed, trying fallback check..."
-            }
-            if (Test-Path "C:\Program Files\OpenSSL\include\openssl\crypto.h") {
-              $dir = "C:\Program Files\OpenSSL"
-            } elseif (Test-Path "C:\Program Files\OpenSSL-Win64\include\openssl\crypto.h") {
-              $dir = "C:\Program Files\OpenSSL-Win64"
-            }
+          foreach ($candidate in @("C:\Program Files\OpenSSL", "C:\Program Files\OpenSSL-Win64", "C:\tools\openssl")) {
+            if (Test-Path "$candidate\include\openssl\crypto.h") { $dir = $candidate; break }
           }
-
-          if (-not $dir) {
-            Write-Error "OpenSSL include files not found!"
-            exit 1
-          }
-
-          Write-Host "Detected OpenSSL at $dir"
+          if (-not $dir) { Write-Error "OpenSSL include files not found!"; exit 1 }
           echo "OPENSSL_DIR=$dir" >> $env:GITHUB_ENV
           echo "OPENSSL_LIB_DIR=$dir\lib" >> $env:GITHUB_ENV
           echo "OPENSSL_INCLUDE_DIR=$dir\include" >> $env:GITHUB_ENV
           echo "RUSTFLAGS=-l user32" >> $env:GITHUB_ENV
 
-      - name: Install Dependencies
-        run: npm ci
+      - name: Build Slint Release Binary (Windows x64)
+        working-directory: src-tauri
+        run: cargo build --release
 
-      - name: Build Tauri Application & Release Artifacts
-        uses: tauri-apps/tauri-action@v0
+      - name: Optional Authenticode Sign Executable
+        if: env.WINDOWS_CERT_PFX_BASE64 != ''
+        shell: powershell
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $pfxPath = "$env:RUNNER_TEMP\codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+          $signtool = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "signtool.exe" | Where-Object { $_.FullName -like "*x64*" } | Select-Object -First 1 -ExpandProperty FullName
+          & $signtool sign /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "src-tauri\target\release\partisipasi-sekolah.exe"
+          Remove-Item $pfxPath -Force
+
+      - name: Build NSIS Installer (with EULA)
+        shell: powershell
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          & "C:\Program Files (x86)\NSIS\makensis.exe" "/DAPP_VERSION=$version" "installer\windows\installer.nsi"
+
+      - name: Optional Authenticode Sign Installer
+        if: env.WINDOWS_CERT_PFX_BASE64 != ''
+        shell: powershell
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $pfxPath = "$env:RUNNER_TEMP\codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+          $signtool = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "signtool.exe" | Where-Object { $_.FullName -like "*x64*" } | Select-Object -First 1 -ExpandProperty FullName
+          $setupExe = Get-ChildItem -Path "installer\windows" -Filter "Partisipasi-Sekolah-*-setup.exe" | Select-Object -First 1 -ExpandProperty FullName
+          & $signtool sign /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $setupExe
+          Remove-Item $pfxPath -Force
+
+      - name: Upload Windows Artifact to Release
+        uses: softprops/action-gh-release@v2
         with:
-          tagName: ${{ inputs.tag || github.ref_name }}
-          releaseName: 'Partisipasi Sekolah Desktop ${{ inputs.tag || github.ref_name }}'
-          releaseBody: 'Silakan unduh file pemasang (.exe / .msi untuk Windows, .dmg untuk macOS) di bawah ini.'
-          releaseDraft: false
-          prerelease: false
-          args: ${{ matrix.args }}
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: Partisipasi Sekolah Desktop ${{ inputs.tag || github.ref_name }}
+          body: 'Aplikasi Kasir POS & Pembayaran Sumbangan Sekolah (Slint Native Rust). Unduh installer `.exe` untuk Windows atau `.dmg` untuk macOS di bawah ini.'
+          files: installer/windows/Partisipasi-Sekolah-*-setup.exe

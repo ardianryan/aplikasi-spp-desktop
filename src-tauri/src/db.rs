@@ -1,8 +1,6 @@
 use rusqlite::Connection;
 use std::fs;
 use uuid::Uuid;
-use tauri::AppHandle;
-use tauri::Manager;
 
 pub struct DbState {
     pub conn: std::sync::Mutex<Connection>,
@@ -138,64 +136,6 @@ pub fn init_db_standalone() -> Result<Connection, String> {
     conn.execute("PRAGMA foreign_keys = ON;", [])
         .map_err(|e| format!("Gagal mengaktifkan PRAGMA foreign_keys: {}", e))?;
 
-    Ok(conn)
-}
-
-pub fn init_db(app_handle: &AppHandle) -> Result<Connection, String> {
-    // Get the standard app data directory
-    let mut db_path = app_handle.path().app_data_dir()
-        .map_err(|e| format!("Gagal mendapatkan app data dir: {}", e))?;
-    
-    // Create directory if it doesn't exist
-    fs::create_dir_all(&db_path)
-        .map_err(|e| format!("Gagal membuat direktori data: {}", e))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&db_path, fs::Permissions::from_mode(0o700));
-    }
-    
-    db_path.push("partisipasi.db");
-    println!("Database path: {:?}", db_path);
-    
-    // Load SQLCipher passphrase
-    let cipher_key = load_cipher_key(&db_path);
-
-    let conn = Connection::open(&db_path)
-        .map_err(|e| format!("Gagal membuka database SQLite: {}", e))?;
-
-    // Activate SQLCipher encryption
-    conn.execute_batch(&format!("PRAGMA key = '{}';", cipher_key.replace("'", "''")))
-        .map_err(|e| format!("Gagal mengaktifkan SQLCipher key: {}", e))?;
-        
-    // Test read access by querying schema (forces SQLCipher to decrypt page 1).
-    // PRAGMA foreign_keys alone does not touch disk pages.
-    let test_read = conn.query_row("SELECT count(*) FROM sqlite_master;", [], |_| Ok(()));
-    if let Err(e) = test_read {
-        let err_str = e.to_string();
-        if err_str.contains("file is not a database") || err_str.contains("NOTADB") {
-            println!("DB lama tidak terenkripsi, salah passphrase, atau corrupt. Menyimpan salinan cadangan dan membuat ulang database...");
-            drop(conn);
-            let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
-            let backup_path = db_path.with_extension(format!("corrupt_backup_{}.db", timestamp));
-            println!("Menyimpan cadangan basis data sebelumnya ke: {:?}", backup_path);
-            let _ = fs::rename(&db_path, &backup_path);
-            cleanup_old_corrupt_backups(&db_path);
-            
-            let conn_new = Connection::open(&db_path)
-                .map_err(|e| format!("Gagal membuka database SQLite baru: {}", e))?;
-            conn_new.execute_batch(&format!("PRAGMA key = '{}';", cipher_key.replace("'", "''")))
-                .map_err(|e| format!("Gagal mengaktifkan SQLCipher key baru: {}", e))?;
-            conn_new.execute("PRAGMA foreign_keys = ON;", [])
-                .map_err(|e| format!("Gagal mengaktifkan PRAGMA foreign_keys: {}", e))?;
-            return Ok(conn_new);
-        }
-        return Err(format!("Gagal memverifikasi akses database SQLCipher: {}", e));
-    }
-
-    conn.execute("PRAGMA foreign_keys = ON;", [])
-        .map_err(|e| format!("Gagal mengaktifkan PRAGMA foreign_keys: {}", e))?;
-        
     Ok(conn)
 }
 

@@ -1,0 +1,54 @@
+PERJANJIAN LISENSI PENGGUNA AKHIR (END-USER LICENSE AGREEMENT / EULA)
+Partisipasi Sekolah Desktop
+
+Hak Cipta (c) 2026 Ardian Ryan / PMTI SMAN 1 GEDEG.
+Seluruh hak dilindungi undang-undang.
+
+DENGAN MENGINSTAL, MENYALIN, ATAU MENGGUNAKAN PERANGKAT LUNAK INI ("PERANGKAT LUNAK"),
+ANDA MENYATAKAN TELAH MEMBACA, MEMAHAMI, DAN MENYETUJUI SELURUH KETENTUAN BERIKUT.
+JIKA ANDA TIDAK MENYETUJUI KETENTUAN INI, JANGAN MENGINSTAL ATAU MENGGUNAKAN
+PERANGKAT LUNAK INI.
+
+1. PEMBERIAN LISENSI
+   Perangkat Lunak ini diberikan dengan lisensi terbatas, non-eksklusif, dan tidak dapat
+   dipindahtangankan untuk digunakan oleh institusi pendidikan yang telah memperoleh izin
+   resmi dari Pemegang Hak Cipta, khusus untuk keperluan operasional kasir, pencatatan
+   pembayaran, tabungan siswa, dan pelaporan keuangan internal sekolah.
+
+2. PEMBATASAN PENGGUNAAN
+   Anda tidak diperkenankan untuk:
+   a. Menyalin, mendistribusikan ulang, menyewakan, meminjamkan, atau mensublisensikan
+      Perangkat Lunak kepada pihak ketiga mana pun tanpa izin tertulis Pemegang Hak Cipta.
+   b. Melakukan rekayasa balik (reverse engineering), dekompilasi, disassemblasi, atau
+      memodifikasi berkas biner dan kode sumber Perangkat Lunak.
+   c. Menggunakan Perangkat Lunak untuk aktivitas yang melanggar hukum atau merugikan
+      keamanan data siswa dan institusi.
+
+3. KEPEMILIKAN DAN HAK KEKAYAAN INTELEKTUAL
+   Seluruh hak cipta, merek dagang, desain antarmuka, skema basis data, dan kode sumber
+   tetap menjadi milik eksklusif Pemegang Hak Cipta (Ardian Ryan).
+
+4. PRIVASI DAN KEAMANAN DATA
+   Perangkat Lunak menyimpan salinan data operasional secara lokal menggunakan enkripsi
+   SQLCipher dengan kunci yang dilindungi oleh sistem operasi (Windows Credential Manager
+   atau macOS Keychain). Perangkat Lunak hanya berkomunikasi dengan peladen resmi sekolah
+   yang dikonfigurasi oleh administrator serta API rilis resmi GitHub untuk pemeriksaan
+   versi terbaru. Kepatuhan pengolahan data mengacu pada UU No. 27 Tahun 2022 tentang
+   Pelindungan Data Pribadi (UU PDP).
+
+5. PEMBATASAN TANGGUNG JAWAB (DISCLAIMER)
+   PERANGKAT LUNAK INI DISEDIAKAN "APA ADANYA" (AS IS), TANPA JAMINAN APA PUN, BAIK
+   TERSURAT MAUPUN TERSIRAT, TERMASUK JAMINAN KELAYAKAN UNTUK TUJUAN TERTENTU. PEMEGANG
+   HAK CIPTA TIDAK BERTANGGUNG JAWAB ATAS KERUSAKAN, KEHILANGAN DATA, ATAU KERUGIAN YANG
+   TIMBUL DARI PENGGUNAAN ATAU KETIDAKMAMPUAN MENGGUNAKAN PERANGKAT LUNAK INI.
+
+6. PENGAKHIRAN LISENSI
+   Lisensi ini berakhir secara otomatis apabila Anda melanggar ketentuan di dalamnya.
+   Setelah berakhir, Anda wajib menghapus seluruh salinan Perangkat Lunak dari perangkat Anda.
+
+7. HUKUM YANG BERLAKU
+   Perjanjian ini diatur dan ditafsirkan sesuai dengan hukum yang berlaku di
+   Republik Indonesia.
+
+Kontak Resmi:
+PMTI SMAN 1 GEDEG — Ardian Ryan (https://github.com/ardianryan/aplikasi-spp-desktop)
