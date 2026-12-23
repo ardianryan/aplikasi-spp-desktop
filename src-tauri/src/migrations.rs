@@ -34,4 +34,5 @@ pub static MIGRATIONS: &[(&str, &str)] = &[
     ("031_create_api_rate_limits.sql", include_str!("../migrations_bundle/031_create_api_rate_limits.sql")),
     ("032_add_applied_months_to_reliefs.sql", include_str!("../migrations_bundle/032_add_applied_months_to_reliefs.sql")),
     ("033_add_performance_indexes.sql", include_str!("../migrations_bundle/033_add_performance_indexes.sql")),
+    ("034_fix_relief_paid_status_to_lunas.sql", include_str!("../migrations_bundle/034_fix_relief_paid_status_to_lunas.sql")),
 ];
