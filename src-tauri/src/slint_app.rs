@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::rc::Rc;
 use slint::{Model, VecModel};
 use rusqlite::{params, Connection};
-use chrono::Local;
+use chrono::{Datelike, Local};
 use uuid::Uuid;
 
 slint::include_modules!();
@@ -1031,6 +1031,86 @@ pub fn run_slint_app() -> Result<(), Box<dyn std::error::Error>> {
         app.on_refresh_reports(move || {
             if let Some(app) = app_weak.upgrade() {
                 refresh_reports_tab_ui(&app, &conn_arc);
+            }
+        });
+    }
+
+    // Apply Report Filter (Preset date / Custom range / Bill Type)
+    {
+        let conn_arc = Arc::clone(&conn_arc);
+        let app_weak = app_weak.clone();
+        app.on_apply_report_filter(move |df, dt, preset, bill_type_idx| {
+            if let Some(app) = app_weak.upgrade() {
+                let today = Local::now().date_naive();
+                let (from_str, to_str) = match preset {
+                    0 => {
+                        let s = today.format("%Y-%m-%d").to_string();
+                        (s.clone(), s)
+                    }
+                    1 => {
+                        let y = (today - chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
+                        (y.clone(), y)
+                    }
+                    2 => {
+                        let first = chrono::NaiveDate::from_ymd_opt(today.year(), today.month(), 1)
+                            .unwrap_or(today)
+                            .format("%Y-%m-%d")
+                            .to_string();
+                        let t = today.format("%Y-%m-%d").to_string();
+                        (first, t)
+                    }
+                    _ => (df.to_string(), dt.to_string()),
+                };
+                app.set_report_date_from(from_str.into());
+                app.set_report_date_to(to_str.into());
+                app.set_report_date_preset(preset);
+                app.set_report_bill_type(bill_type_idx);
+                refresh_reports_tab_ui(&app, &conn_arc);
+            }
+        });
+    }
+
+    // Export Excel (.xlsx)
+    {
+        let conn_arc = Arc::clone(&conn_arc);
+        let app_weak = app_weak.clone();
+        app.on_export_report_excel(move || {
+            if let Some(app) = app_weak.upgrade() {
+                let filter = current_report_filter(&app);
+                let result = if let Ok(conn) = conn_arc.lock() {
+                    crate::reports::query_report_bundle(&conn, &filter)
+                        .and_then(|bundle| crate::reports::export_report_xlsx(&conn, &bundle, &filter))
+                } else {
+                    Err("Basis data sedang sibuk.".to_string())
+                };
+                match result {
+                    Ok(path) => {
+                        let _ = open::that(&path);
+                        show_toast(&app, &format!("File Excel berhasil disimpan: {}", path.file_name().and_then(|n| n.to_str()).unwrap_or("laporan.xlsx")), false);
+                    }
+                    Err(e) => show_toast(&app, &e, true),
+                }
+            }
+        });
+    }
+
+    // Print / Save PDF
+    {
+        let conn_arc = Arc::clone(&conn_arc);
+        let app_weak = app_weak.clone();
+        app.on_print_report_pdf(move || {
+            if let Some(app) = app_weak.upgrade() {
+                let filter = current_report_filter(&app);
+                let result = if let Ok(conn) = conn_arc.lock() {
+                    crate::reports::query_report_bundle(&conn, &filter)
+                        .and_then(|bundle| crate::reports::print_report_pdf(&conn, &bundle, &filter))
+                } else {
+                    Err("Basis data sedang sibuk.".to_string())
+                };
+                match result {
+                    Ok(()) => show_toast(&app, "Pratinjau laporan cetak/PDF dibuka.", false),
+                    Err(e) => show_toast(&app, &e, true),
+                }
             }
         });
     }
@@ -3387,54 +3467,101 @@ fn refresh_history_tab_ui(app: &AppWindow, conn_arc: &Arc<Mutex<Connection>>, se
     }
 }
 
+fn current_report_filter(app: &AppWindow) -> crate::reports::ReportFilter {
+    let today = Local::now().format("%Y-%m-%d").to_string();
+    let df = app.get_report_date_from().to_string();
+    let dt = app.get_report_date_to().to_string();
+    let bill_type = match app.get_report_bill_type() {
+        1 => "bulanan".to_string(),
+        2 => "bebas".to_string(),
+        _ => "all".to_string(),
+    };
+    crate::reports::ReportFilter {
+        date_from: if df.trim().is_empty() { today.clone() } else { df },
+        date_to: if dt.trim().is_empty() { today } else { dt },
+        bill_type,
+    }
+}
+
 fn refresh_reports_tab_ui(app: &AppWindow, conn_arc: &Arc<Mutex<Connection>>) {
+    let today = Local::now().format("%Y-%m-%d").to_string();
+    if app.get_report_date_from().is_empty() {
+        app.set_report_date_from(today.clone().into());
+    }
+    if app.get_report_date_to().is_empty() {
+        app.set_report_date_to(today.into());
+    }
+
+    let filter = current_report_filter(app);
     if let Ok(conn) = conn_arc.lock() {
-        let today = Local::now().format("%Y-%m-%d").to_string();
-        let q = format!("{}%", today);
+        match crate::reports::query_report_bundle(&conn, &filter) {
+            Ok(bundle) => {
+                app.set_grand_total(format_idr(bundle.grand_total).into());
+                app.set_bulanan_total(format_idr(bundle.bulanan_total).into());
+                app.set_bebas_total(format_idr(bundle.bebas_total).into());
+                app.set_cash_total(format_idr(bundle.cash_total).into());
+                app.set_transfer_total(format_idr(bundle.transfer_total).into());
+                app.set_savings_total(format_idr(bundle.savings_total).into());
+                app.set_report_transaction_count(bundle.transaction_count.to_string().into());
 
-        let mut grand_total = 0.0;
-        let mut cash_total = 0.0;
-        let mut transfer_total = 0.0;
-        let mut savings_total = 0.0;
+                let cashiers: Vec<CashierSummaryRecord> = bundle
+                    .cashier_rows
+                    .into_iter()
+                    .map(|r| CashierSummaryRecord {
+                        cashier_name: r.cashier_name.into(),
+                        trx_count: r.trx_count.to_string().into(),
+                        cash_amount: format_idr(r.cash_amount).into(),
+                        transfer_amount: format_idr(r.transfer_amount).into(),
+                        savings_amount: format_idr(r.savings_amount).into(),
+                        total_amount: format_idr(r.total_amount).into(),
+                    })
+                    .collect();
+                app.set_cashier_summaries(Rc::new(VecModel::from(cashiers)).into());
 
-        if let Ok(mut stmt) = conn.prepare(
-            "SELECT payment_method_id, SUM(total_amount) 
-             FROM payments 
-             WHERE created_at LIKE ?1 
-             GROUP BY payment_method_id;"
-        ) {
-            if let Ok(rows) = stmt.query_map([&q], |row| {
-                let meth: String = row.get(0)?;
-                let sum_amt: f64 = row.get(1)?;
-                Ok((meth, sum_amt))
-            }) {
-                for r in rows.flatten() {
-                    grand_total += r.1;
-                    match r.0.as_str() {
-                        "cash" => cash_total += r.1,
-                        "transfer" => transfer_total += r.1,
-                        "tabungan" => savings_total += r.1,
-                        _ => {}
-                    }
-                }
+                let trxs: Vec<ReportTransactionRecord> = bundle
+                    .transaction_rows
+                    .into_iter()
+                    .map(|r| ReportTransactionRecord {
+                        transaction_code: r.transaction_code.into(),
+                        created_at: r.created_at.into(),
+                        student_name: r.student_name.into(),
+                        class_name: r.class_name.into(),
+                        items_summary: r.items_summary.into(),
+                        bulanan_amount: format_idr(r.bulanan_amount).into(),
+                        bebas_amount: format_idr(r.bebas_amount).into(),
+                        total_amount: format_idr(r.total_amount).into(),
+                    })
+                    .collect();
+                app.set_report_transaction_rows(Rc::new(VecModel::from(trxs)).into());
+
+                let pos_rows: Vec<ReportCategoryRecord> = bundle
+                    .pos_rows
+                    .into_iter()
+                    .map(|r| ReportCategoryRecord {
+                        label: r.label.into(),
+                        kind: r.kind.into(),
+                        trx_count: r.trx_count.to_string().into(),
+                        total_amount: format_idr(r.total_amount).into(),
+                    })
+                    .collect();
+                app.set_report_pos_rows(Rc::new(VecModel::from(pos_rows)).into());
+
+                let class_rows: Vec<ReportCategoryRecord> = bundle
+                    .class_rows
+                    .into_iter()
+                    .map(|r| ReportCategoryRecord {
+                        label: r.label.into(),
+                        kind: r.kind.into(),
+                        trx_count: r.trx_count.to_string().into(),
+                        total_amount: format_idr(r.total_amount).into(),
+                    })
+                    .collect();
+                app.set_report_class_rows(Rc::new(VecModel::from(class_rows)).into());
+            }
+            Err(e) => {
+                show_toast(app, &e, true);
             }
         }
-
-        app.set_grand_total(format_idr(grand_total).into());
-        app.set_cash_total(format_idr(cash_total).into());
-        app.set_transfer_total(format_idr(transfer_total).into());
-        app.set_savings_total(format_idr(savings_total).into());
-
-        // Rekap per Kasir
-        let mut summaries = Vec::new();
-        summaries.push(CashierSummaryRecord {
-            cashier_name: "Loket 1 (Aktif)".into(),
-            cash_amount: format_idr(cash_total).into(),
-            transfer_amount: format_idr(transfer_total).into(),
-            savings_amount: format_idr(savings_total).into(),
-            total_amount: format_idr(grand_total).into(),
-        });
-        app.set_cashier_summaries(Rc::new(VecModel::from(summaries)).into());
     }
 }
 

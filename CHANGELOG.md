@@ -6,6 +6,17 @@ Format dokumen ini mengacu pada [Keep a Changelog](https://keepachangelog.com/en
 
 ---
 
+## [0.3.2] - 2026-12-23
+
+### Ditambahkan (Added) — Laporan Komprehensif Desktop
+- **Modul Laporan Baru (`src-tauri/src/reports.rs`):** Pemisahan logika laporan dengan dukungan rentang tanggal (`Hari Ini`, `Kemarin`, `Bulan Ini`, `Kustom`), filter jenis tagihan (`Semua`, `Bulanan (SPP)`, `Bebas`), dan agregasi per kasir, transaksi harian, pos bayar, serta kelas.
+- **Export Excel Native (`.xlsx`):** Menggunakan `rust_xlsxwriter` murni Rust (3 worksheet: *Ringkasan & Kasir*, *Rincian Transaksi*, *Per Pos & Kelas*), disimpan otomatis ke folder `Downloads`.
+- **Cetak / Simpan PDF:** Menghasilkan laporan A4 ber-kop sekolah (`html_escape` penuh, izin file `0600` di folder privat `0700`) dan membukanya ke dialog cetak / Save-as-PDF sistem.
+- **UI Laporan Baru (`reports_view.slint`):** Filter periode & jenis tagihan, kartu ringkasan Total / Bulanan / Bebas / Metode, dan 3 sub-tab komprehensif.
+- **Bundel Migrasi `034`:** Menambahkan `034_fix_relief_paid_status_to_lunas.sql` selaras dengan `partisipasi-web` `v1.4.3`.
+
+---
+
 ## [0.3.1] - 2026-12-22
 
 ### Keamanan (Security Audit)

@@ -2,31 +2,67 @@ import { Theme } from "../theme.slint";
 
 export struct CashierSummaryRecord {
     cashier_name: string,
+    trx_count: string,
     cash_amount: string,
     transfer_amount: string,
     savings_amount: string,
     total_amount: string,
 }
 
+export struct ReportTransactionRecord {
+    transaction_code: string,
+    created_at: string,
+    student_name: string,
+    class_name: string,
+    items_summary: string,
+    bulanan_amount: string,
+    bebas_amount: string,
+    total_amount: string,
+}
+
+export struct ReportCategoryRecord {
+    label: string,
+    kind: string,
+    trx_count: string,
+    total_amount: string,
+}
+
 export component ReportsView inherits Rectangle {
     background: Theme.bg-primary;
 
-    in property <string> filter-date: "Hari Ini";
+    in-out property <string> date-from: "";
+    in-out property <string> date-to: "";
+    in-out property <int> date-preset: 0; // 0: Hari Ini, 1: Kemarin, 2: Bulan Ini, 3: Kustom
+    in-out property <int> bill-type-filter: 0; // 0: Semua, 1: Bulanan (SPP), 2: Bebas
+    in-out property <int> active-subtab: 0; // 0: Ringkasan & Kasir, 1: Rincian Transaksi, 2: Per Pos & Kelas
+
     in property <string> grand-total: "Rp 0";
+    in property <string> bulanan-total: "Rp 0";
+    in property <string> bebas-total: "Rp 0";
     in property <string> cash-total: "Rp 0";
     in property <string> transfer-total: "Rp 0";
     in property <string> savings-total: "Rp 0";
+    in property <string> transaction-count: "0";
+
     in property <[CashierSummaryRecord]> cashier-summaries: [];
+    in property <[ReportTransactionRecord]> transaction-rows: [];
+    in property <[ReportCategoryRecord]> pos-rows: [];
+    in property <[ReportCategoryRecord]> class-rows: [];
 
     callback refresh-reports();
+    callback apply-report-filter(string, string, int, int);
+    callback export-report-excel();
+    callback print-report-pdf();
 
     VerticalLayout {
         padding: 16px;
-        spacing: 14px;
+        spacing: 12px;
 
+        // Header & Export Buttons
         HorizontalLayout {
             height: 36px;
             alignment: space-between;
+
             HorizontalLayout {
                 spacing: 10px;
                 alignment: start;
@@ -42,7 +78,7 @@ export component ReportsView inherits Rectangle {
                     }
                 }
                 Text {
-                    text: "Laporan Penerimaan Kas SPP";
+                    text: "Laporan Penerimaan Komprehensif";
                     font-size: 18px;
                     font-weight: 700;
                     color: Theme.text-main;
@@ -50,105 +86,309 @@ export component ReportsView inherits Rectangle {
                 }
             }
 
-            Rectangle {
-                width: 120px;
-                height: 36px;
-                background: Theme.primary;
-                border-radius: 6px;
-                TouchArea {
-                    clicked => { root.refresh-reports(); }
-                    mouse-cursor: pointer;
-                }
-                HorizontalLayout {
-                    alignment: center;
-                    spacing: 6px;
-                    VerticalLayout {
+            HorizontalLayout {
+                spacing: 8px;
+
+                Rectangle {
+                    width: 132px;
+                    height: 34px;
+                    background: touch-pdf.has-hover ? #e2e8f0 : #f1f5f9;
+                    border-color: Theme.border;
+                    border-width: 1px;
+                    border-radius: 6px;
+                    touch-pdf := TouchArea {
+                        clicked => { root.print-report-pdf(); }
+                        mouse-cursor: pointer;
+                    }
+                    HorizontalLayout {
                         alignment: center;
-                        width: 14px;
-                        Image {
-                            source: @image-url("../assets/icons/sync.svg");
-                            width: 12px;
-                            height: 12px;
-                            image-fit: contain;
-                            colorize: white;
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            width: 14px;
+                            Image {
+                                source: @image-url("../assets/icons/print.svg");
+                                width: 13px;
+                                height: 13px;
+                                image-fit: contain;
+                                colorize: Theme.text-main;
+                            }
                         }
+                        Text {
+                            text: "Cetak / PDF";
+                            color: Theme.text-main;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: 146px;
+                    height: 34px;
+                    background: touch-xlsx.has-hover ? Theme.emerald-hover : Theme.emerald;
+                    border-radius: 6px;
+                    touch-xlsx := TouchArea {
+                        clicked => { root.export-report-excel(); }
+                        mouse-cursor: pointer;
+                    }
+                    Text {
+                        text: "Export Excel (.xlsx)";
+                        color: white;
+                        font-size: 12px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    width: 108px;
+                    height: 34px;
+                    background: touch-refresh.has-hover ? Theme.primary-hover : Theme.primary;
+                    border-radius: 6px;
+                    touch-refresh := TouchArea {
+                        clicked => { root.refresh-reports(); }
+                        mouse-cursor: pointer;
                     }
                     Text {
                         text: "Muat Ulang";
                         color: white;
                         font-size: 12px;
                         font-weight: 600;
+                        horizontal-alignment: center;
                         vertical-alignment: center;
                     }
                 }
             }
         }
 
-        // Summary 4 Metrics (No Emoji)
-        HorizontalLayout {
-            spacing: 12px;
-            Rectangle {
-                horizontal-stretch: 1;
-                height: 76px;
-                background: Theme.bg-card;
-                border-color: Theme.border;
-                border-width: 1px;
-                border-radius: 8px;
-                VerticalLayout {
-                    padding: 12px;
-                    spacing: 3px;
-                    Text { text: "Total Semua Metode"; font-size: 11px; font-weight: 600; color: Theme.text-muted; }
-                    Text { text: root.grand-total; font-size: 17px; font-weight: 800; color: Theme.primary; }
-                }
-            }
+        // Filter Bar (Date Preset + Custom Dates + Bill Type Split)
+        Rectangle {
+            background: Theme.bg-card;
+            border-color: Theme.border;
+            border-width: 1px;
+            border-radius: 8px;
 
-            Rectangle {
-                horizontal-stretch: 1;
-                height: 76px;
-                background: Theme.bg-card;
-                border-color: Theme.border;
-                border-width: 1px;
-                border-radius: 8px;
-                VerticalLayout {
-                    padding: 12px;
-                    spacing: 3px;
-                    Text { text: "Total Kas Tunai"; font-size: 11px; font-weight: 600; color: Theme.text-muted; }
-                    Text { text: root.cash-total; font-size: 17px; font-weight: 800; color: Theme.emerald; }
-                }
-            }
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
 
-            Rectangle {
-                horizontal-stretch: 1;
-                height: 76px;
-                background: Theme.bg-card;
-                border-color: Theme.border;
-                border-width: 1px;
-                border-radius: 8px;
-                VerticalLayout {
-                    padding: 12px;
-                    spacing: 3px;
-                    Text { text: "Total Transfer Bank"; font-size: 11px; font-weight: 600; color: Theme.text-muted; }
-                    Text { text: root.transfer-total; font-size: 17px; font-weight: 800; color: Theme.primary-hover; }
-                }
-            }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: space-between;
 
-            Rectangle {
-                horizontal-stretch: 1;
-                height: 76px;
-                background: Theme.bg-card;
-                border-color: Theme.border;
-                border-width: 1px;
-                border-radius: 8px;
-                VerticalLayout {
-                    padding: 12px;
-                    spacing: 3px;
-                    Text { text: "Total Debet Tabungan"; font-size: 11px; font-weight: 600; color: Theme.text-muted; }
-                    Text { text: root.savings-total; font-size: 17px; font-weight: 800; color: Theme.amber; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text { text: "Periode:"; font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
+                        for preset[idx] in ["Hari Ini", "Kemarin", "Bulan Ini", "Kustom"]: Rectangle {
+                            height: 28px;
+                            width: 72px;
+                            border-radius: 6px;
+                            background: root.date-preset == idx ? Theme.primary : #f1f5f9;
+                            TouchArea {
+                                clicked => {
+                                    root.date-preset = idx;
+                                    if idx < 3 {
+                                        root.apply-report-filter(root.date-from, root.date-to, idx, root.bill-type-filter);
+                                    }
+                                }
+                                mouse-cursor: pointer;
+                            }
+                            Text {
+                                text: preset;
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: root.date-preset == idx ? white : Theme.text-main;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text { text: "Jenis:"; font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
+                        for bt[idx] in ["Semua", "Bulanan (SPP)", "Bebas"]: Rectangle {
+                            height: 28px;
+                            width: idx == 1 ? 98px : 66px;
+                            border-radius: 6px;
+                            background: root.bill-type-filter == idx ? Theme.emerald : #f1f5f9;
+                            TouchArea {
+                                clicked => {
+                                    root.bill-type-filter = idx;
+                                    root.apply-report-filter(root.date-from, root.date-to, root.date-preset, idx);
+                                }
+                                mouse-cursor: pointer;
+                            }
+                            Text {
+                                text: bt;
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: root.bill-type-filter == idx ? white : Theme.text-main;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                if root.date-preset == 3: HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Text { text: "Dari:"; font-size: 11px; font-weight: 600; color: Theme.text-muted; vertical-alignment: center; }
+                    Rectangle {
+                        width: 130px;
+                        height: 30px;
+                        background: Theme.bg-secondary;
+                        border-color: Theme.border;
+                        border-width: 1px;
+                        border-radius: 6px;
+                        TextInput {
+                            x: 8px;
+                            y: 0px;
+                            width: parent.width - 16px;
+                            height: parent.height;
+                            text <=> root.date-from;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text { text: "s.d."; font-size: 11px; font-weight: 600; color: Theme.text-muted; vertical-alignment: center; }
+                    Rectangle {
+                        width: 130px;
+                        height: 30px;
+                        background: Theme.bg-secondary;
+                        border-color: Theme.border;
+                        border-width: 1px;
+                        border-radius: 6px;
+                        TextInput {
+                            x: 8px;
+                            y: 0px;
+                            width: parent.width - 16px;
+                            height: parent.height;
+                            text <=> root.date-to;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        width: 90px;
+                        height: 30px;
+                        background: Theme.primary;
+                        border-radius: 6px;
+                        TouchArea {
+                            clicked => {
+                                root.apply-report-filter(root.date-from, root.date-to, 3, root.bill-type-filter);
+                            }
+                            mouse-cursor: pointer;
+                        }
+                        Text {
+                            text: "Terapkan";
+                            color: white;
+                            font-size: 11px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
             }
         }
 
-        // Table Rekap Per Kasir
+        // Summary Metrics: Total, Bulanan (SPP), Bebas, Methods
+        HorizontalLayout {
+            spacing: 10px;
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 68px;
+                background: Theme.bg-card;
+                border-color: Theme.border;
+                border-width: 1px;
+                border-radius: 8px;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 2px;
+                    Text { text: "Total Penerimaan (" + root.transaction-count + " trx)"; font-size: 10px; font-weight: 600; color: Theme.text-muted; }
+                    Text { text: root.grand-total; font-size: 16px; font-weight: 800; color: Theme.primary; }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 68px;
+                background: Theme.bg-card;
+                border-color: Theme.border;
+                border-width: 1px;
+                border-radius: 8px;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 2px;
+                    Text { text: "Subtotal Bulanan (SPP)"; font-size: 10px; font-weight: 600; color: Theme.text-muted; }
+                    Text { text: root.bulanan-total; font-size: 16px; font-weight: 800; color: Theme.emerald; }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 68px;
+                background: Theme.bg-card;
+                border-color: Theme.border;
+                border-width: 1px;
+                border-radius: 8px;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 2px;
+                    Text { text: "Subtotal Bebas (Awal Tahun)"; font-size: 10px; font-weight: 600; color: Theme.text-muted; }
+                    Text { text: root.bebas-total; font-size: 16px; font-weight: 800; color: Theme.primary-hover; }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 68px;
+                background: Theme.bg-card;
+                border-color: Theme.border;
+                border-width: 1px;
+                border-radius: 8px;
+                VerticalLayout {
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 1px;
+                    Text { text: "Tunai: " + root.cash-total; font-size: 10px; font-weight: 700; color: Theme.emerald; }
+                    Text { text: "Transfer: " + root.transfer-total; font-size: 10px; font-weight: 600; color: Theme.text-main; }
+                    Text { text: "Tabungan: " + root.savings-total; font-size: 10px; font-weight: 600; color: Theme.amber; }
+                }
+            }
+        }
+
+        // Sub-tabs
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            for st[idx] in ["Ringkasan & Per Kasir", "Rincian Transaksi", "Per Pos & Per Kelas"]: Rectangle {
+                height: 32px;
+                width: 166px;
+                border-radius: 6px;
+                background: root.active-subtab == idx ? Theme.primary-light : #f1f5f9;
+                border-color: root.active-subtab == idx ? Theme.primary : Theme.border;
+                border-width: 1px;
+                TouchArea {
+                    clicked => { root.active-subtab = idx; }
+                    mouse-cursor: pointer;
+                }
+                Text {
+                    text: st;
+                    font-size: 11px;
+                    font-weight: 700;
+                    color: root.active-subtab == idx ? Theme.primary : Theme.text-muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Sub-tab Content
         Rectangle {
             vertical-stretch: 1;
             background: Theme.bg-card;
@@ -156,94 +396,166 @@ export component ReportsView inherits Rectangle {
             border-width: 1px;
             border-radius: 8px;
 
-            VerticalLayout {
-                padding: 14px;
-                spacing: 10px;
-
-                Text {
-                    text: "Rekap Penerimaan Per Petugas Kasir";
-                    font-size: 13px;
-                    font-weight: 700;
-                    color: Theme.text-main;
-                }
-
-                // Table Header
+            if root.active-subtab == 0: VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
                 Rectangle {
-                    height: 36px;
+                    height: 34px;
                     background: Theme.bg-secondary;
                     border-radius: 6px;
                     HorizontalLayout {
-                        padding-left: 14px;
-                        padding-right: 14px;
+                        padding-left: 12px;
+                        padding-right: 12px;
                         spacing: 8px;
-                        Text { horizontal-stretch: 1; text: "Nama Kasir / Loket"; font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
+                        Text { horizontal-stretch: 1; text: "Nama Kasir"; font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
+                        Text { width: 80px; text: "Transaksi"; font-size: 11px; font-weight: 700; color: Theme.text-muted; horizontal-alignment: right; vertical-alignment: center; }
                         Text { width: 120px; text: "Kas Tunai"; font-size: 11px; font-weight: 700; color: Theme.text-muted; horizontal-alignment: right; vertical-alignment: center; }
                         Text { width: 120px; text: "Transfer Bank"; font-size: 11px; font-weight: 700; color: Theme.text-muted; horizontal-alignment: right; vertical-alignment: center; }
                         Text { width: 120px; text: "Debet Tabungan"; font-size: 11px; font-weight: 700; color: Theme.text-muted; horizontal-alignment: right; vertical-alignment: center; }
-                        Text { width: 130px; text: "Total Penerimaan"; font-size: 11px; font-weight: 700; color: Theme.text-muted; horizontal-alignment: right; vertical-alignment: center; }
+                        Text { width: 130px; text: "Total"; font-size: 11px; font-weight: 700; color: Theme.text-muted; horizontal-alignment: right; vertical-alignment: center; }
                     }
                 }
-
+                if root.cashier-summaries.length == 0: Text {
+                    text: "Belum ada transaksi pada periode dan filter yang dipilih.";
+                    font-size: 12px;
+                    color: Theme.text-muted;
+                    horizontal-alignment: center;
+                }
                 Flickable {
                     vertical-stretch: 1;
                     VerticalLayout {
                         alignment: start;
                         spacing: 4px;
                         for item in root.cashier-summaries: Rectangle {
-                            height: 38px;
+                            height: 36px;
                             background: Theme.bg-secondary;
                             border-radius: 4px;
-
                             HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
+                                padding-left: 12px;
+                                padding-right: 12px;
                                 spacing: 8px;
+                                Text { horizontal-stretch: 1; text: item.cashier_name; font-size: 12px; font-weight: 600; color: Theme.text-main; vertical-alignment: center; }
+                                Text { width: 80px; text: item.trx_count; font-size: 12px; color: Theme.text-muted; horizontal-alignment: right; vertical-alignment: center; }
+                                Text { width: 120px; text: item.cash_amount; font-size: 12px; color: Theme.emerald; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
+                                Text { width: 120px; text: item.transfer_amount; font-size: 12px; color: Theme.text-main; horizontal-alignment: right; vertical-alignment: center; }
+                                Text { width: 120px; text: item.savings_amount; font-size: 12px; color: Theme.amber; horizontal-alignment: right; vertical-alignment: center; }
+                                Text { width: 130px; text: item.total_amount; font-size: 12px; font-weight: 700; color: Theme.primary; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+            }
 
-                                Text {
-                                    horizontal-stretch: 1;
-                                    text: item.cashier_name;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    color: Theme.text-main;
-                                    vertical-alignment: center;
-                                }
-
-                                Text {
-                                    width: 120px;
-                                    text: item.cash_amount;
-                                    font-size: 12px;
-                                    color: Theme.emerald;
-                                    font-weight: 600;
-                                    horizontal-alignment: right;
-                                    vertical-alignment: center;
-                                }
-
-                                Text {
-                                    width: 120px;
-                                    text: item.transfer_amount;
-                                    font-size: 12px;
-                                    color: Theme.text-main;
-                                    horizontal-alignment: right;
-                                    vertical-alignment: center;
-                                }
-
-                                Text {
-                                    width: 120px;
-                                    text: item.savings_amount;
-                                    font-size: 12px;
-                                    color: Theme.amber;
-                                    horizontal-alignment: right;
-                                    vertical-alignment: center;
-                                }
-
-                                Text {
+            if root.active-subtab == 1: VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                Rectangle {
+                    height: 34px;
+                    background: Theme.bg-secondary;
+                    border-radius: 6px;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 6px;
+                        Text { width: 130px; text: "Kode"; font-size: 10px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
+                        Text { horizontal-stretch: 1; text: "Siswa / Pos"; font-size: 10px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
+                        Text { width: 70px; text: "Kelas"; font-size: 10px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
+                        Text { width: 100px; text: "Bulanan"; font-size: 10px; font-weight: 700; color: Theme.text-muted; horizontal-alignment: right; vertical-alignment: center; }
+                        Text { width: 100px; text: "Bebas"; font-size: 10px; font-weight: 700; color: Theme.text-muted; horizontal-alignment: right; vertical-alignment: center; }
+                        Text { width: 110px; text: "Total"; font-size: 10px; font-weight: 700; color: Theme.text-muted; horizontal-alignment: right; vertical-alignment: center; }
+                    }
+                }
+                if root.transaction-rows.length == 0: Text {
+                    text: "Tidak ada rincian transaksi untuk filter ini.";
+                    font-size: 12px;
+                    color: Theme.text-muted;
+                    horizontal-alignment: center;
+                }
+                Flickable {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 4px;
+                        for row in root.transaction-rows: Rectangle {
+                            height: 44px;
+                            background: Theme.bg-secondary;
+                            border-radius: 4px;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 6px;
+                                VerticalLayout {
                                     width: 130px;
-                                    text: item.total_amount;
-                                    font-size: 12px;
-                                    font-weight: 700;
-                                    color: Theme.primary;
-                                    horizontal-alignment: right;
-                                    vertical-alignment: center;
+                                    alignment: center;
+                                    Text { text: row.transaction_code; font-size: 10px; font-weight: 700; color: Theme.primary; }
+                                    Text { text: row.created_at; font-size: 9px; color: Theme.text-muted; }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Text { text: row.student_name; font-size: 11px; font-weight: 600; color: Theme.text-main; }
+                                    Text { text: row.items_summary; font-size: 9px; color: Theme.text-muted; }
+                                }
+                                Text { width: 70px; text: row.class_name; font-size: 10px; color: Theme.text-main; vertical-alignment: center; }
+                                Text { width: 100px; text: row.bulanan_amount; font-size: 11px; color: Theme.emerald; horizontal-alignment: right; vertical-alignment: center; }
+                                Text { width: 100px; text: row.bebas_amount; font-size: 11px; color: Theme.primary-hover; horizontal-alignment: right; vertical-alignment: center; }
+                                Text { width: 110px; text: row.total_amount; font-size: 11px; font-weight: 700; color: Theme.text-main; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.active-subtab == 2: HorizontalLayout {
+                padding: 12px;
+                spacing: 12px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    Text { text: "Rekap Per Pos Pembayaran"; font-size: 12px; font-weight: 700; color: Theme.text-main; }
+                    Flickable {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 4px;
+                            for p in root.pos-rows: Rectangle {
+                                height: 34px;
+                                background: Theme.bg-secondary;
+                                border-radius: 4px;
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 6px;
+                                    Text { horizontal-stretch: 1; text: p.label; font-size: 11px; font-weight: 600; color: Theme.text-main; vertical-alignment: center; }
+                                    Text { width: 90px; text: p.kind; font-size: 10px; color: Theme.text-muted; vertical-alignment: center; }
+                                    Text { width: 110px; text: p.total_amount; font-size: 11px; font-weight: 700; color: Theme.primary; horizontal-alignment: right; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    Text { text: "Rekap Per Kelas"; font-size: 12px; font-weight: 700; color: Theme.text-main; }
+                    Flickable {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 4px;
+                            for c in root.class-rows: Rectangle {
+                                height: 34px;
+                                background: Theme.bg-secondary;
+                                border-radius: 4px;
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 6px;
+                                    Text { horizontal-stretch: 1; text: c.label; font-size: 11px; font-weight: 600; color: Theme.text-main; vertical-alignment: center; }
+                                    Text { width: 70px; text: c.trx_count + " trx"; font-size: 10px; color: Theme.text-muted; horizontal-alignment: right; vertical-alignment: center; }
+                                    Text { width: 110px; text: c.total_amount; font-size: 11px; font-weight: 700; color: Theme.primary; horizontal-alignment: right; vertical-alignment: center; }
                                 }
                             }
                         }

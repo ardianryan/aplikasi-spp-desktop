@@ -1,6 +1,6 @@
 [package]
 name = "partisipasi-sekolah"
-version = "0.3.1"
+version = "0.3.2"
 description = "Aplikasi Kasir POS dan Pembayaran Sumbangan Sekolah Desktop (Slint Native Rust)"
 authors = ["Ardian Ryan <ardianr94@gmail.com>"]
 edition = "2021"
@@ -37,3 +37,4 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "sync-s
 dirs = "6.0"
 slint = "1.9"
 open = "5"
+rust_xlsxwriter = "0.93"

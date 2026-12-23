@@ -6,7 +6,7 @@ import { WizardView } from "views/wizard_view.slint";
 import { PosView, StudentData, BillSummaryData, AssignmentData, CartItemData, TodayPaymentData } from "views/pos_view.slint";
 import { SavingsView, SavingsHistoryData } from "views/savings_view.slint";
 import { HistoryView, HistoryRecord } from "views/history_view.slint";
-import { ReportsView, CashierSummaryRecord } from "views/reports_view.slint";
+import { ReportsView, CashierSummaryRecord, ReportTransactionRecord, ReportCategoryRecord } from "views/reports_view.slint";
 import { SyncView } from "views/sync_view.slint";
 
 export struct StudentSearchResult {
@@ -123,11 +123,21 @@ export component AppWindow inherits Window {
     in property <[HistoryRecord]> history-records: [];
 
     // Reports State
+    in-out property <string> report-date-from: "";
+    in-out property <string> report-date-to: "";
+    in-out property <int> report-date-preset: 0;
+    in-out property <int> report-bill-type: 0;
     in property <string> grand-total: "Rp 0";
+    in property <string> bulanan-total: "Rp 0";
+    in property <string> bebas-total: "Rp 0";
     in property <string> cash-total: "Rp 0";
     in property <string> transfer-total: "Rp 0";
     in property <string> savings-total: "Rp 0";
+    in property <string> report-transaction-count: "0";
     in property <[CashierSummaryRecord]> cashier-summaries: [];
+    in property <[ReportTransactionRecord]> report-transaction-rows: [];
+    in property <[ReportCategoryRecord]> report-pos-rows: [];
+    in property <[ReportCategoryRecord]> report-class-rows: [];
 
     // Sync State
     in-out property <string> sync-base-url: "https://";
@@ -179,6 +189,9 @@ export component AppWindow inherits Window {
     callback refresh-history();
     callback history-search-changed(string);
     callback refresh-reports();
+    callback apply-report-filter(string, string, int, int);
+    callback export-report-excel();
+    callback print-report-pdf();
     callback print-receipt(string);
     callback execute-direct-print(string);
     callback close-receipt-modal();
@@ -330,12 +343,25 @@ export component AppWindow inherits Window {
                 }
 
                 if root.active-tab == 3: ReportsView {
+                    date-from <=> root.report-date-from;
+                    date-to <=> root.report-date-to;
+                    date-preset <=> root.report-date-preset;
+                    bill-type-filter <=> root.report-bill-type;
                     grand-total: root.grand-total;
+                    bulanan-total: root.bulanan-total;
+                    bebas-total: root.bebas-total;
                     cash-total: root.cash-total;
                     transfer-total: root.transfer-total;
                     savings-total: root.savings-total;
+                    transaction-count: root.report-transaction-count;
                     cashier-summaries: root.cashier-summaries;
+                    transaction-rows: root.report-transaction-rows;
+                    pos-rows: root.report-pos-rows;
+                    class-rows: root.report-class-rows;
                     refresh-reports => { root.refresh-reports(); }
+                    apply-report-filter(df, dt, preset, bt) => { root.apply-report-filter(df, dt, preset, bt); }
+                    export-report-excel => { root.export-report-excel(); }
+                    print-report-pdf => { root.print-report-pdf(); }
                 }
 
                 if root.active-tab == 4: SyncView {
