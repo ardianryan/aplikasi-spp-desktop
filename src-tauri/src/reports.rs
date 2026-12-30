@@ -339,17 +339,18 @@ pub fn export_report_xlsx(
     bundle: &ReportBundle,
     filter: &ReportFilter,
 ) -> Result<PathBuf, String> {
+    let (norm_from, norm_to, _, _) = parse_date_bounds(&filter.date_from, &filter.date_to)?;
     let school_name = get_setting(conn, "school_name", "Partisipasi Sekolah");
     let bill_type = normalize_bill_type(&filter.bill_type);
 
     let out_dir = dirs::download_dir()
         .or_else(dirs::data_dir)
-        .unwrap_or_else(std::env::temp_dir);
+        .ok_or_else(|| "Folder unduhan pengguna tidak tersedia.".to_string())?;
     std::fs::create_dir_all(&out_dir)
         .map_err(|e| format!("Gagal menyiapkan folder unduhan: {}", e))?;
 
-    let safe_from = filter.date_from.replace('-', "");
-    let safe_to = filter.date_to.replace('-', "");
+    let safe_from = norm_from.replace('-', "");
+    let safe_to = norm_to.replace('-', "");
     let filename = format!("Laporan_Partisipasi_{}_{}_{}.xlsx", bill_type, safe_from, safe_to);
     let out_path = out_dir.join(filename);
 
@@ -506,6 +507,12 @@ pub fn export_report_xlsx(
     workbook
         .save(&out_path)
         .map_err(|e| format!("Gagal menyimpan file Excel: {}", e))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&out_path, std::fs::Permissions::from_mode(0o600));
+    }
 
     Ok(out_path)
 }

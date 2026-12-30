@@ -6,6 +6,18 @@ Format dokumen ini mengacu pada [Keep a Changelog](https://keepachangelog.com/en
 
 ---
 
+## [0.3.3] - 2026-12-30
+
+### Keamanan (Security Audit Remediation)
+- **Fix Windows Command Injection di `on_sso_login` (`slint_app.rs`):** Memvalidasi ulang `api_url` dengan `normalize_and_validate_api_url` dan mengganti `cmd /C start` / `open` / `xdg-open` menjadi `open::that(&login_url)`.
+- **Fix Heartbeat & Startup Ping:** Menambahkan validasi URL, `redirect::Policy::none()`, dan berhenti mengirim `X-API-Key` / token sesi ke `/api/v1/ping`.
+- **Fix Deep-Link Login CSRF & Secret Logging:** Menolak tautan otorisasi ulang jika sesi sudah aktif (`is_logged_in`), menyertakan `api_key`, dan menghapus query parameter sebelum mencetak log IPC single-instance.
+- **Pengikatan PIN Offline ke `user_id` (`commands.rs`, `sync.rs`):** Menyimpan `cashier_offline_pin_user_id` (dilindungi di `PROTECTED_LOCAL_SETTINGS_KEYS`) dan memfilter token `offline_pin_*` agar tidak dikirim sebagai Bearer token ke server.
+- **Hardening File Lokal & CI Signing (`db.rs`, `reports.rs`, `release.yml`):** Pembuatan `.cipher_seed` atomik `0600` di Unix, izin `0600` + validasi tanggal pada export `.xlsx`, serta perbaikan `if:` scoping, cek `$LASTEXITCODE`, dan cleanup PFX `try..finally` di `release.yml`.
+- **Pembaruan Patch `serde_json`:** Menutup `RUSTSEC-2026-0649`, `0650`, dan `0659` (`>= 1.0.157`).
+
+---
+
 ## [0.3.2] - 2026-12-23
 
 ### Ditambahkan (Added) — Laporan Komprehensif Desktop

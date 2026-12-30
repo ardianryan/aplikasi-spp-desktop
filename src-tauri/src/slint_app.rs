@@ -191,7 +191,8 @@ pub fn run_slint_app() -> Result<(), Box<dyn std::error::Error>> {
             };
             let _ = writeln!(stream, "{}", msg);
             let _ = stream.flush();
-            println!("[INFO] Instance aplikasi sudah berjalan. Perintah '{}' dikirim ke instance aktif.", msg);
+            let safe_log = msg.split('?').next().unwrap_or("ACTIVATE");
+            println!("[INFO] Instance aplikasi sudah berjalan. Perintah '{}' dikirim ke instance aktif.", safe_log);
             return Ok(());
         }
     }
@@ -271,13 +272,15 @@ pub fn run_slint_app() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 "".to_string()
             };
-            if api_url.trim().is_empty() {
-                return;
-            }
-            let ping_url = format!("{}/api/v1/ping", api_url.trim().trim_end_matches('/'));
+            let clean_url = match crate::sync::normalize_and_validate_api_url(&api_url) {
+                Ok(u) => u,
+                Err(_) => return,
+            };
+            let ping_url = format!("{}/api/v1/ping", clean_url);
             if let Ok(rt) = tokio::runtime::Runtime::new() {
                 rt.block_on(async {
                     let client = reqwest::Client::builder()
+                        .redirect(reqwest::redirect::Policy::none())
                         .timeout(std::time::Duration::from_secs(4))
                         .build();
                     if let Ok(c) = client {
@@ -1189,20 +1192,21 @@ pub fn run_slint_app() -> Result<(), Box<dyn std::error::Error>> {
             let api_url: String = {
                 if let Ok(conn) = conn_arc.lock() {
                     conn.query_row("SELECT value FROM settings WHERE key = 'api_url';", [], |r| r.get(0))
-                        .unwrap_or_else(|_| "https://sekolah.id".to_string())
+                        .unwrap_or_default()
                 } else {
-                    "https://sekolah.id".to_string()
+                    String::new()
                 }
             };
-            let clean_url = api_url.trim_end_matches('/');
+            let clean_url = match crate::sync::normalize_and_validate_api_url(&api_url) {
+                Ok(u) => u,
+                Err(e) => {
+                    eprintln!("[WARN] URL SSO tidak valid: {}", e);
+                    return;
+                }
+            };
             let login_url = format!("{}/auth/desktop-login", clean_url);
             println!("[INFO] Membuka SSO peramban: {}", login_url);
-            #[cfg(target_os = "macos")]
-            let _ = std::process::Command::new("open").arg(&login_url).spawn();
-            #[cfg(target_os = "windows")]
-            let _ = std::process::Command::new("cmd").args(["/C", "start", &login_url]).spawn();
-            #[cfg(target_os = "linux")]
-            let _ = std::process::Command::new("xdg-open").arg(&login_url).spawn();
+            let _ = open::that(&login_url);
         });
     }
 
@@ -1601,45 +1605,39 @@ pub fn run_slint_app() -> Result<(), Box<dyn std::error::Error>> {
             let mut is_first_run = true;
 
             loop {
-                let (api_url, api_token) = {
+                let api_url: String = {
                     if let Ok(conn) = conn_arc_sync.lock() {
-                        let u: String = conn.query_row("SELECT value FROM settings WHERE key = 'api_url';", [], |r| r.get(0)).unwrap_or_default();
-                        let t: String = conn.query_row(
-                            "SELECT value FROM settings WHERE key = 'api_key' UNION SELECT value FROM settings WHERE key = 'api_token' UNION SELECT token FROM user_tokens ORDER BY expires_at DESC LIMIT 1;",
-                            [],
-                            |r| r.get(0)
-                        ).unwrap_or_default();
-                        (u, t)
+                        conn.query_row("SELECT value FROM settings WHERE key = 'api_url';", [], |r| r.get(0)).unwrap_or_default()
                     } else {
-                        ("".into(), "".into())
+                        String::new()
                     }
                 };
 
-                let target_url = api_url.trim().to_string();
-                if target_url.is_empty() {
-                    let app_weak_cb = app_weak_sync.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(app) = app_weak_cb.upgrade() {
-                            app.set_is_online(false);
-                        }
-                    });
-                    std::thread::sleep(std::time::Duration::from_secs(10));
-                    continue;
-                }
+                let clean_url = match crate::sync::normalize_and_validate_api_url(&api_url) {
+                    Ok(u) => u,
+                    Err(_) => {
+                        let app_weak_cb = app_weak_sync.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(app) = app_weak_cb.upgrade() {
+                                app.set_is_online(false);
+                            }
+                        });
+                        std::thread::sleep(std::time::Duration::from_secs(10));
+                        continue;
+                    }
+                };
 
-                let ping_url = format!("{}/api/v1/ping", target_url.trim_end_matches('/'));
+                let ping_url = format!("{}/api/v1/ping", clean_url);
                 let rt = tokio::runtime::Runtime::new();
                 let server_online = if let Ok(ref rt) = rt {
                     rt.block_on(async {
                         let client = reqwest::Client::builder()
+                            .redirect(reqwest::redirect::Policy::none())
                             .timeout(std::time::Duration::from_secs(5))
                             .build();
                         if let Ok(c) = client {
-                            let mut req = c.get(&ping_url);
-                            if !api_token.is_empty() {
-                                req = req.header("X-API-Key", &api_token);
-                            }
-                            req.send()
+                            c.get(&ping_url)
+                                .send()
                                 .await
                                 .map(|resp| resp.status().is_success() || resp.status().as_u16() == 401)
                                 .unwrap_or(false)
@@ -1658,7 +1656,31 @@ pub fn run_slint_app() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 });
 
-                if server_online && !api_token.is_empty() {
+                let has_sync_token: bool = if server_online {
+                    if let Ok(conn) = conn_arc_sync.lock() {
+                        let tok_cnt: i64 = conn
+                            .query_row(
+                                "SELECT COUNT(*) FROM user_tokens WHERE token NOT LIKE 'offline_pin_%';",
+                                [],
+                                |r| r.get(0),
+                            )
+                            .unwrap_or(0);
+                        let key_cnt: i64 = conn
+                            .query_row(
+                                "SELECT COUNT(*) FROM settings WHERE key IN ('api_key', 'api_token') AND length(trim(value)) > 0;",
+                                [],
+                                |r| r.get(0),
+                            )
+                            .unwrap_or(0);
+                        tok_cnt > 0 || key_cnt > 0
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+
+                if server_online && has_sync_token {
                         let pending_count: i64 = {
                             if let Ok(conn) = conn_arc_sync.lock() {
                                 let p1: i64 = conn.query_row("SELECT count(*) FROM payments WHERE sync_status = 'pending_push';", [], |r| r.get(0)).unwrap_or(0);
@@ -3638,21 +3660,26 @@ fn process_deep_link_url(
         show_toast(app, "Tautan otorisasi tanpa kode pairing ditolak. Silakan login ulang via kode 6-digit.", true);
         return;
     } else if !code.is_empty() {
+        // Cegah penimpaan sesi diam-diam (Login CSRF) saat kasir sudah masuk
+        if state.lock().map(|s| s.is_logged_in).unwrap_or(false) {
+            show_toast(app, "Sesi aktif terdeteksi. Keluar terlebih dahulu sebelum menautkan ulang lewat tautan.", true);
+            return;
+        }
         let app_weak = app.as_weak();
         let conn_arc_cl = Arc::clone(conn_arc);
         let state_cl = Arc::clone(state);
         std::thread::spawn(move || {
-            let api_url: String = {
+            let (api_url, api_key) = {
                 if let Ok(conn) = conn_arc_cl.lock() {
-                    conn.query_row("SELECT value FROM settings WHERE key = 'api_url';", [], |r| r.get(0)).unwrap_or_default()
+                    crate::sync::get_sync_settings(&conn)
                 } else {
-                    String::new()
+                    (String::new(), String::new())
                 }
             };
             if api_url.is_empty() { return; }
             let rt = tokio::runtime::Runtime::new();
             if let Ok(rt) = rt {
-                if let Ok(exchange) = rt.block_on(crate::sync::exchange_code_with_server(&api_url, "", &code)) {
+                if let Ok(exchange) = rt.block_on(crate::sync::exchange_code_with_server(&api_url, &api_key, &code)) {
                     if let Ok(conn) = conn_arc_cl.lock() {
                         let _ = crate::commands::save_exchanged_session(&conn, exchange.clone());
                     }

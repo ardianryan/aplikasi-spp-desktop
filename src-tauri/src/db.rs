@@ -54,10 +54,23 @@ fn load_cipher_key(db_path: &std::path::Path) -> String {
         .is_ok();
 
     if !stored_in_keyring {
-        let _ = fs::write(&key_file, &seed);
         #[cfg(unix)]
         {
-            let _ = fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600));
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            if let Ok(mut f) = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&key_file)
+            {
+                let _ = f.write_all(seed.as_bytes());
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = fs::write(&key_file, &seed);
         }
     }
     seed

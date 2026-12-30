@@ -222,6 +222,7 @@ const PROTECTED_LOCAL_SETTINGS_KEYS: &[&str] = &[
     "last_synced_at",
     "cashier_offline_pin",
     "cashier_offline_pin_salt",
+    "cashier_offline_pin_user_id",
     "offline_pin_failed_attempts",
     "offline_pin_locked_until",
 ];

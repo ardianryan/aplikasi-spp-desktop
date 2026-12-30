@@ -23,7 +23,7 @@ pub async fn perform_sync_internal(db_state: &DbState, force_full: bool) -> Resu
         let (url, key) = get_sync_settings(&conn);
         let token: String = conn
             .query_row(
-                "SELECT token FROM user_tokens ORDER BY created_at DESC LIMIT 1;",
+                "SELECT token FROM user_tokens WHERE token NOT LIKE 'offline_pin_%' ORDER BY created_at DESC LIMIT 1;",
                 [],
                 |row| row.get(0),
             )
@@ -199,6 +199,20 @@ pub fn set_offline_pin_conn(conn: &Connection, pin: &str) -> Result<(), String> 
         [&hashed],
     )
     .map_err(|e| format!("Gagal menyimpan PIN offline: {}", e))?;
+
+    // Ikat PIN offline ke user_id aktif saat PIN diset agar tidak berpindah ke user hasil sync lain
+    if let Ok(active_uid) = conn.query_row(
+        "SELECT id FROM users WHERE is_active = 1 ORDER BY created_at DESC LIMIT 1;",
+        [],
+        |row| row.get::<_, String>(0),
+    ) {
+        let _ = conn.execute(
+            "INSERT INTO settings (id, key, value) VALUES (lower(hex(randomblob(16))), 'cashier_offline_pin_user_id', ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
+            [&active_uid],
+        );
+    }
+
     let _ = conn.execute(
         "DELETE FROM settings WHERE key IN ('offline_pin_failed_attempts', 'offline_pin_locked_until');",
         [],
@@ -276,13 +290,30 @@ pub fn verify_offline_pin_conn(conn: &Connection, pin: &str) -> Result<Option<Us
                 );
             }
 
-            let user: Option<(String, String, String)> = conn
+            let bound_uid: Option<String> = conn
                 .query_row(
+                    "SELECT value FROM settings WHERE key = 'cashier_offline_pin_user_id';",
+                    [],
+                    |row| row.get(0),
+                )
+                .ok()
+                .filter(|s: &String| !s.trim().is_empty());
+
+            let user: Option<(String, String, String)> = if let Some(ref uid) = bound_uid {
+                conn.query_row(
+                    "SELECT id, nama, role FROM users WHERE id = ?1 AND is_active = 1 LIMIT 1;",
+                    [uid],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .ok()
+            } else {
+                conn.query_row(
                     "SELECT id, nama, role FROM users WHERE is_active = 1 ORDER BY created_at DESC LIMIT 1;",
                     [],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
-                .ok();
+                .ok()
+            };
 
             let (user_id, nama, role) = match user {
                 Some(u) => u,
